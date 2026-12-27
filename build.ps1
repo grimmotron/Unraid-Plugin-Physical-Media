@@ -7,6 +7,10 @@ $out  = Join-Path $root 'physical.media.plg'
 
 $version = Get-Date -Format 'yyyy.MM.dd'
 
+# Icon: whatever PNG sits in images/ (only the file name goes in the .plg).
+$pngFile = Get-ChildItem -Path (Join-Path $src 'images') -Filter '*.png' | Select-Object -First 1
+if (-not $pngFile) { throw "No .png icon found under $src\images" }
+
 function XmlEscape([string]$s) {
     ($s -replace '&', '&amp;') -replace '<', '&lt;' -replace '>', '&gt;'
 }
@@ -16,14 +20,14 @@ $sb = [System.Text.StringBuilder]::new()
 [void]$sb.AppendLine("<?xml version='1.0' standalone='yes'?>")
 [void]$sb.AppendLine('<!DOCTYPE PLUGIN [')
 [void]$sb.AppendLine("<!ENTITY name      `"physical.media`">")
-[void]$sb.AppendLine("<!ENTITY author    `"grimmotron`">")
+[void]$sb.AppendLine('<!ENTITY author    "&lt;b&gt;GRIMMOTRON&lt;/b&gt;">')
 [void]$sb.AppendLine("<!ENTITY version   `"$version`">")
-[void]$sb.AppendLine('<!ENTITY launch    "Settings/Physical Media">')
+[void]$sb.AppendLine('<!ENTITY launch    "Main/PhysicalMedia">')
 [void]$sb.AppendLine('<!ENTITY gitURL    "https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main">')
 [void]$sb.AppendLine('<!ENTITY pluginURL "&gitURL;/&name;.plg">')
 [void]$sb.AppendLine('<!ENTITY supportURL "https://github.com/grimmotron/Unraid-Plugin-Physical-Media">')
 [void]$sb.AppendLine(']>')
-[void]$sb.AppendLine('<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" support="&supportURL;" icon="fa-compact-disc" min="6.12.0">')
+[void]$sb.AppendLine("<PLUGIN name=`"&name;`" author=`"&author;`" version=`"&version;`" launch=`"&launch;`" pluginURL=`"&pluginURL;`" support=`"&supportURL;`" icon=`"$($pngFile.Name)`" min=`"6.12.0`">")
 [void]$sb.AppendLine('')
 [void]$sb.AppendLine('<CHANGES>')
 [void]$sb.AppendLine('###&name;')
@@ -43,8 +47,8 @@ $sb = [System.Text.StringBuilder]::new()
 [void]$sb.AppendLine('</FILE>')
 [void]$sb.AppendLine('')
 
-# Install every source file as an inline FILE entry.
-Get-ChildItem -Path $src -Recurse -File | ForEach-Object {
+# Install every source file as an inline FILE entry (PNGs handled separately in post-install).
+Get-ChildItem -Path $src -Recurse -File | Where-Object { $_.Extension -ne '.png' } | ForEach-Object {
     $rel = $_.FullName.Substring($src.Length + 1) -replace '\\', '/'
     $dest = "/usr/local/emhttp/plugins/physical.media/$rel"
     $mode = if ($rel -like 'scripts/*' -or $rel -like 'event/*') { '0775' } else { '0644' }
@@ -58,16 +62,20 @@ Get-ChildItem -Path $src -Recurse -File | ForEach-Object {
     [void]$sb.AppendLine('')
 }
 
-# Post-install: copy default config if absent, then start (no-op unless enabled).
+# Post-install: copy default config if absent, write the icon PNG, then start (no-op unless enabled).
+$iconB64  = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($pngFile.FullName)) -replace '(.{76})', "`$1`n"
 [void]$sb.AppendLine('<FILE Run="/bin/bash" Method="post-install">')
 [void]$sb.AppendLine('<INLINE>')
-[void]$sb.AppendLine('mkdir -p /boot/config/plugins/physical.media/devices /var/state/physical.media')
+[void]$sb.AppendLine('mkdir -p /boot/config/plugins/physical.media/devices /var/state/physical.media /usr/local/emhttp/plugins/physical.media/images')
+[void]$sb.AppendLine((XmlEscape "base64 -d > /usr/local/emhttp/plugins/physical.media/images/$($pngFile.Name) <<'PMICON_EOF'"))
+[void]$sb.AppendLine($iconB64)
+[void]$sb.AppendLine('PMICON_EOF')
 [void]$sb.AppendLine('if [ ! -f /boot/config/plugins/physical.media/physical.media.cfg ]; then')
 [void]$sb.AppendLine('cp /usr/local/emhttp/plugins/physical.media/default.cfg /boot/config/plugins/physical.media/physical.media.cfg')
 [void]$sb.AppendLine('fi')
 [void]$sb.AppendLine('/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia start')
 [void]$sb.AppendLine('echo ""')
-[void]$sb.AppendLine('echo "Physical Media installed. Enable it on the Settings/Physical Media page."')
+[void]$sb.AppendLine('echo "Physical Media installed. Click the plugin icon (or see Tools/Physical Media) to enable it."')
 [void]$sb.AppendLine('</INLINE>')
 [void]$sb.AppendLine('</FILE>')
 [void]$sb.AppendLine('')

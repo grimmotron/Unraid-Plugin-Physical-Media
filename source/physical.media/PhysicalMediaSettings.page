@@ -1,13 +1,13 @@
-Menu="Settings"
+Menu="Tools"
 Title="Physical Media"
-Icon="fa-compact-disc"
+Icon="fa-dot-circle-o"
 ---
 <?php
 /* Physical Media - settings page (enable toggle, automount, rename). */
 
 $pm_plugin = "physical.media";
 $pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";
-$pm_cfg = parse_plugin_cfg($pm_plugin);
+$pm_cfg = parse_ini_file("/boot/config/plugins/{$pm_plugin}/{$pm_plugin}.cfg") ?: [];
 $pm_enabled = ($pm_cfg['ENABLED'] ?? 'no') == 'yes';
 $pm_automount = ($pm_cfg['AUTOMOUNT'] ?? 'yes') == 'yes';
 $pm_share = ($pm_cfg['SHARE'] ?? 'yes') == 'yes';

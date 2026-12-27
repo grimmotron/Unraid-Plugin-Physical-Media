@@ -1,14 +1,13 @@
-Menu="Main"
+Menu="Main:5"
 Title="Physical Media"
-Cond="$var['md_device'] != ''"
-Icon="fa-compact-disc"
+Icon="fa-dot-circle-o"
 ---
 <?php
 /* Physical Media - Main page section (appears below Unassigned Devices). */
 
 $pm_plugin = "physical.media";
 $pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";
-$pm_cfg = parse_plugin_cfg($pm_plugin);
+$pm_cfg = parse_ini_file("/boot/config/plugins/{$pm_plugin}/{$pm_plugin}.cfg") ?: [];
 $pm_enabled = ($pm_cfg['ENABLED'] ?? 'no') == 'yes';
 
 /* Gather the device list from the scan script. */
@@ -49,7 +48,7 @@ function pm_action(action, dev) {
 	<? if (empty($pm_rows)) : ?>
 	<tr><td colspan='7' class='text-align'>No optical or floppy drives detected. Use <i>Scan</i> to search.</td></tr>
 	<? elseif (! $pm_enabled) : ?>
-	<tr><td colspan='7' class='text-align'>Physical Media is <b>disabled</b>. Enable it on the <a href='/Settings/PhysicalMedia'>Physical Media settings</a> page.</td></tr>
+	<tr><td colspan='7' class='text-align'>Physical Media is <b>disabled</b>. Enable it on the <a href='/Tools/PhysicalMediaSettings'>Physical Media settings</a> page.</td></tr>
 	<? else : ?>
 	<? foreach ($pm_rows as $r) : ?>
 	<tr>

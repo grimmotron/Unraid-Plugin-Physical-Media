@@ -1,0 +1,3 @@
+#!/bin/bash
+# Physical Media - emhttp event: array/services started.
+/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia start

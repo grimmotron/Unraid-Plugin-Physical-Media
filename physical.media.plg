@@ -1,0 +1,970 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "physical.media">
+<!ENTITY author    "strata">
+<!ENTITY version   "2026.12.27">
+<!ENTITY launch    "Settings/Physical Media">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="fa-compact-disc" min="6.12.0">
+
+<CHANGES>
+###&name;
+###&version;
+- Initial release: optical and floppy drive detection, mounting, SMB sharing (via Unassigned Devices), Main-page section, enable toggle (default OFF).
+</CHANGES>
+
+<FILE Run="/bin/bash" Method="pre-install">
+<INLINE>
+if [ ! -f /boot/config/plugins/unassigned.devices.plg ] &amp;&amp; [ ! -d /usr/local/emhttp/plugins/unassigned.devices ]; then
+echo "Physical Media requires the Unassigned Devices plugin. Install Unassigned Devices first."
+exit 1
+fi
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/default.cfg" Mode="0644">
+<INLINE>
+ENABLED="no"
+AUTOMOUNT="yes"
+SHARE="yes"
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/PhysicalMedia.page" Mode="0644">
+<INLINE>
+Menu="Main"
+Title="Physical Media"
+Cond="$var['md_device'] != ''"
+Icon="fa-compact-disc"
+---
+&lt;?php
+/* Physical Media - Main page section (appears below Unassigned Devices). */
+
+$pm_plugin = "physical.media";
+$pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";
+$pm_cfg = parse_plugin_cfg($pm_plugin);
+$pm_enabled = ($pm_cfg['ENABLED'] ?? 'no') == 'yes';
+
+/* Gather the device list from the scan script. */
+$pm_rows = [];
+exec("{$pm_dir}/scripts/pm_scan.sh list 2&gt;/dev/null", $pm_lines);
+foreach ($pm_lines as $pm_line) {
+	$f = explode('|', $pm_line);
+	if (count($f) &gt;= 7) {
+		$pm_rows[] = [
+			'dev' =&gt; $f[0], 'type' =&gt; $f[1], 'name' =&gt; $f[2],
+			'media' =&gt; $f[3], 'fs' =&gt; $f[4], 'mp' =&gt; $f[5], 'mounted' =&gt; $f[6],
+		];
+	}
+}
+
+function pm_button($action, $dev, $label, $color) {
+	return "&lt;button type='button' class='nbtn' style='background-color:{$color}' onclick=\"pm_action('{$action}','{$dev}')\"&gt;{$label}&lt;/button&gt;";
+}
+?&gt;
+
+&lt;?autov('/plugins/'.$pm_plugin.'/include/physicalmedia.css') . "\n"; ?&gt;
+
+&lt;script&gt;
+function pm_action(action, dev) {
+	$.post('/update.php', {
+		'#file': '/boot/config/plugins/physical.media/physical.media.cfg',
+		'#command': '/usr/local/emhttp/plugins/physical.media/scripts/pm_apply.sh',
+		'#arg[1]': action,
+		'#arg[2]': dev
+	}, function() { setTimeout(function(){ location.reload(); }, 500); });
+}
+&lt;/script&gt;
+
+&lt;table class='u-table' style='width:auto;max-width:100%'&gt;
+	&lt;tr&gt;
+		&lt;th&gt;Unit&lt;/th&gt;&lt;th&gt;Device&lt;/th&gt;&lt;th&gt;Type&lt;/th&gt;&lt;th&gt;Media&lt;/th&gt;&lt;th&gt;File system&lt;/th&gt;&lt;th&gt;Mount point&lt;/th&gt;&lt;th&gt;Actions&lt;/th&gt;
+	&lt;/tr&gt;
+	&lt;? if (empty($pm_rows)) : ?&gt;
+	&lt;tr&gt;&lt;td colspan='7' class='text-align'&gt;No optical or floppy drives detected. Use &lt;i&gt;Scan&lt;/i&gt; to search.&lt;/td&gt;&lt;/tr&gt;
+	&lt;? elseif (! $pm_enabled) : ?&gt;
+	&lt;tr&gt;&lt;td colspan='7' class='text-align'&gt;Physical Media is &lt;b&gt;disabled&lt;/b&gt;. Enable it on the &lt;a href='/Settings/PhysicalMedia'&gt;Physical Media settings&lt;/a&gt; page.&lt;/td&gt;&lt;/tr&gt;
+	&lt;? else : ?&gt;
+	&lt;? foreach ($pm_rows as $r) : ?&gt;
+	&lt;tr&gt;
+		&lt;td&gt;&lt;?=(htmlspecialchars($r['name']))?&gt;&lt;/td&gt;
+		&lt;td&gt;/dev/&lt;?=$r['dev']?&gt;&lt;/td&gt;
+		&lt;td&gt;&lt;?=ucfirst($r['type'])?&gt;&lt;/td&gt;
+		&lt;td&gt;&lt;?=$r['media'] == 'yes' ? 'Present' : 'No media'?&gt;&lt;/td&gt;
+		&lt;td&gt;&lt;?=($r['fs'] ?: '-')?&gt;&lt;/td&gt;
+		&lt;td&gt;&lt;?=($r['mounted'] == 'yes' ? htmlspecialchars($r['mp']) : '-')?&gt;&lt;/td&gt;
+		&lt;td&gt;
+			&lt;? if ($r['mounted'] == 'yes') : ?&gt;
+			&lt;?=pm_button('umount', $r['dev'], 'Unmount', '#606a74')?&gt;
+			&lt;? else : ?&gt;
+			&lt;?=pm_button('mount', $r['dev'], 'Mount', '#4a90d9')?&gt;
+			&lt;? endif ?&gt;
+			&lt;? if ($r['type'] == 'optical') : ?&gt;
+			&lt;?=pm_button('eject', $r['dev'], 'Eject', '#c0c0c0; color:#000')?&gt;
+			&lt;? endif ?&gt;
+		&lt;/td&gt;
+	&lt;/tr&gt;
+	&lt;? endforeach ?&gt;
+	&lt;? endif ?&gt;
+	&lt;tr&gt;
+		&lt;td colspan='7'&gt;
+			&lt;button type='button' class='nbtn' onclick="pm_action('scan','')"&gt;Scan / Rescan&lt;/button&gt;
+		&lt;/td&gt;
+	&lt;/tr&gt;
+&lt;/table&gt;
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/PhysicalMediaSettings.page" Mode="0644">
+<INLINE>
+Menu="Settings"
+Title="Physical Media"
+Icon="fa-compact-disc"
+---
+&lt;?php
+/* Physical Media - settings page (enable toggle, automount, rename). */
+
+$pm_plugin = "physical.media";
+$pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";
+$pm_cfg = parse_plugin_cfg($pm_plugin);
+$pm_enabled = ($pm_cfg['ENABLED'] ?? 'no') == 'yes';
+$pm_automount = ($pm_cfg['AUTOMOUNT'] ?? 'yes') == 'yes';
+$pm_share = ($pm_cfg['SHARE'] ?? 'yes') == 'yes';
+
+/* Device list for rename controls. */
+$pm_rows = [];
+exec("{$pm_dir}/scripts/pm_scan.sh list 2&gt;/dev/null", $pm_lines);
+foreach ($pm_lines as $pm_line) {
+	$f = explode('|', $pm_line);
+	if (count($f) &gt;= 3) {
+		$pm_rows[] = ['dev' =&gt; $f[0], 'type' =&gt; $f[1], 'name' =&gt; $f[2]];
+	}
+}
+?&gt;
+
+&lt;?autov('/plugins/'.$pm_plugin.'/include/physicalmedia.css') . "\n"; ?&gt;
+
+&lt;script&gt;
+function pm_rename(dev) {
+	var el = document.getElementById('name_' + dev);
+	var newName = el ? el.value : '';
+	$.post('/update.php', {
+		'#file': '/boot/config/plugins/physical.media/physical.media.cfg',
+		'#command': '/usr/local/emhttp/plugins/physical.media/scripts/pm_apply.sh',
+		'#arg[1]': 'rename',
+		'#arg[2]': dev,
+		'#arg[3]': newName
+	}, function() { setTimeout(function(){ location.reload(); }, 500); });
+}
+function pm_reset(dev) {
+	$.post('/update.php', {
+		'#file': '/boot/config/plugins/physical.media/physical.media.cfg',
+		'#command': '/usr/local/emhttp/plugins/physical.media/scripts/pm_apply.sh',
+		'#arg[1]': 'rename',
+		'#arg[2]': dev,
+		'#arg[3]': ''
+	}, function() { setTimeout(function(){ location.reload(); }, 500); });
+}
+&lt;/script&gt;
+
+&lt;script&gt;
+function pm_toggle() {
+	var on = document.getElementById('pm_switch').checked;
+	$.post('/update.php', {
+		'#file': '/boot/config/plugins/physical.media/physical.media.cfg',
+		'#command': '/usr/local/emhttp/plugins/physical.media/scripts/pm_apply.sh',
+		'#arg[1]': 'apply',
+		'ENABLED': on ? 'yes' : 'no',
+		'AUTOMOUNT': '&lt;?= $pm_automount ? 'yes' : 'no' ?&gt;',
+		'SHARE': '&lt;?= $pm_share ? 'yes' : 'no' ?&gt;'
+	}, function() { setTimeout(function(){ location.reload(); }, 600); });
+}
+&lt;/script&gt;
+
+&lt;p markdown="1"&gt;
+Turn this switch &lt;b&gt;on&lt;/b&gt; to enable detection and sharing of optical and floppy drives. &lt;b&gt;When off, the plugin does nothing.&lt;/b&gt;
+:
+&lt;label class="switch-button"&gt;
+	&lt;input type="checkbox" id="pm_switch" &lt;?= $pm_enabled ? 'checked' : '' ?&gt; onchange="pm_toggle()"&gt;
+	&lt;span class="toggle-slider"&gt;&lt;/span&gt;
+&lt;/label&gt;
+&lt;/p&gt;
+
+&lt;? if (! $pm_enabled) : ?&gt;
+&lt;p class='text-align'&gt;&lt;i&gt;Physical Media is currently disabled. Nothing will be detected or shared.&lt;/i&gt;&lt;/p&gt;
+&lt;? else : ?&gt;
+
+&lt;form markdown="1" method="POST" action="/update.php" target="progressFrame"&gt;
+&lt;input type="hidden" name="#file" value="&lt;?=$pm_plugin?&gt;/&lt;?=$pm_plugin?&gt;.cfg"&gt;
+
+&lt;input type="hidden" name="#command" value="/usr/local/emhttp/plugins/physical.media/scripts/pm_apply.sh"&gt;
+&lt;input type="hidden" name="#arg[1]" value="apply"&gt;
+&lt;input type="hidden" name="ENABLED" value="yes"&gt;
+
+Automount media when inserted:
+:
+&lt;select name="AUTOMOUNT" style="width:120px"&gt;
+	&lt;option value="no"  &lt;?= $pm_automount ? '' : 'selected' ?&gt;&gt;No&lt;/option&gt;
+	&lt;option value="yes" &lt;?= $pm_automount ? 'selected' : '' ?&gt;&gt;Yes&lt;/option&gt;
+&lt;/select&gt;
+&lt;blockquote class="inline_help"&gt;Mount discs/floppies automatically when a change is detected.&lt;/blockquote&gt;
+
+Share units over SMB:
+:
+&lt;select name="SHARE" style="width:120px"&gt;
+	&lt;option value="no"  &lt;?= $pm_share ? '' : 'selected' ?&gt;&gt;No&lt;/option&gt;
+	&lt;option value="yes" &lt;?= $pm_share ? 'selected' : '' ?&gt;&gt;Yes&lt;/option&gt;
+&lt;/select&gt;
+&lt;blockquote class="inline_help"&gt;Uses the Unassigned Devices mechanism to expose each unit as a network share.&lt;/blockquote&gt;
+
+: &lt;input type="submit" value="_(Apply)_"&gt;&lt;input type="button" value="_(Done)_" onclick="done()"&gt;
+&lt;/form&gt;
+
+&lt;? if (! empty($pm_rows)) : ?&gt;
+&lt;table class='u-table' style='width:auto;max-width:100%'&gt;
+	&lt;tr&gt;&lt;th&gt;Device&lt;/th&gt;&lt;th&gt;Current name&lt;/th&gt;&lt;th&gt;Rename&lt;/th&gt;&lt;th&gt;&lt;/th&gt;&lt;/tr&gt;
+	&lt;? foreach ($pm_rows as $r) : ?&gt;
+	&lt;tr&gt;
+		&lt;td&gt;/dev/&lt;?=$r['dev']?&gt;&lt;/td&gt;
+		&lt;td&gt;&lt;?=htmlspecialchars($r['name'])?&gt;&lt;/td&gt;
+		&lt;td&gt;&lt;input type='text' id='name_&lt;?=$r['dev']?&gt;' value='&lt;?=htmlspecialchars($r['name'])?&gt;' style='width:280px'&gt;&lt;/td&gt;
+		&lt;td&gt;
+			&lt;button type='button' class='nbtn' onclick="pm_rename('&lt;?=$r['dev']?&gt;')"&gt;Rename&lt;/button&gt;
+			&lt;button type='button' class='nbtn' onclick="pm_reset('&lt;?=$r['dev']?&gt;')"&gt;Reset name&lt;/button&gt;
+		&lt;/td&gt;
+	&lt;/tr&gt;
+	&lt;? endforeach ?&gt;
+&lt;/table&gt;
+&lt;? else : ?&gt;
+&lt;p class='text-align'&gt;&lt;i&gt;No physical media drives detected. Use &lt;b&gt;Scan / Rescan&lt;/b&gt; on the Main page.&lt;/i&gt;&lt;/p&gt;
+&lt;? endif ?&gt;
+
+&lt;? endif ?&gt;
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/event/started" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - emhttp event: array/services started.
+/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia start
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/event/stopping_svcs" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - emhttp event: services stopping (reboot/shutdown/array stop).
+/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia stop
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/include/physicalmedia.css" Mode="0644">
+<INLINE>
+/* Physical Media plugin styles. */
+
+/* Enable toggle (Docker/VM Manager style switch). */
+label.switch-button {
+	position: relative;
+	display: inline-block;
+	width: 46px;
+	height: 24px;
+	vertical-align: middle;
+}
+label.switch-button input {
+	opacity: 0;
+	width: 0;
+	height: 0;
+}
+label.switch-button .toggle-slider {
+	position: absolute;
+	cursor: pointer;
+	top: 0;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	background-color: #c0c0c0;
+	border-radius: 24px;
+	transition: .25s;
+}
+label.switch-button .toggle-slider:before {
+	position: absolute;
+	content: "";
+	height: 18px;
+	width: 18px;
+	left: 3px;
+	bottom: 3px;
+	background-color: #ffffff;
+	border-radius: 50%;
+	transition: .25s;
+}
+label.switch-button input:checked + .toggle-slider {
+	background-color: #4a90d9;
+}
+label.switch-button input:checked + .toggle-slider:before {
+	transform: translateX(22px);
+}
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/scripts/pm_apply.sh" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - WebUI action handler (called via update.php #command).
+# Usage:
+#   pm_apply.sh apply                        (config saved by update.php; sync state)
+#   pm_apply.sh scan
+#   pm_apply.sh mount &lt;dev&gt;
+#   pm_apply.sh umount &lt;dev&gt;
+#   pm_apply.sh eject &lt;dev&gt;
+#   pm_apply.sh rename &lt;dev&gt; &lt;new name&gt;      (empty new name = reset)
+source "$(dirname "$0")/pm_common.sh"
+
+ACTION="$1"
+DEV="$2"
+NEW="$3"
+
+rename_unit() {
+	dev="$1"
+	old_mp=$(mount_point "$dev")
+	# Move any current mounts to the new mount point.
+	mounted=""; subdirs=""
+	for m in $(unit_mounts "$old_mp"); do
+		mounted="yes"
+		rel=${m#"$old_mp"}
+		subdirs="$subdirs $rel"
+		umount "$m" 2&gt;/dev/null || umount -l "$m" 2&gt;/dev/null
+	done
+	remove_share "$old_mp"
+	[ -d "$old_mp" ] &amp;&amp; rmdir "$old_mp" 2&gt;/dev/null
+	if enabled; then
+		if [ -n "$mounted" ]; then
+			"$(dirname "$0")/pm_mount.sh" "$dev"
+		else
+			new_mp=$(mount_point "$dev")
+			mkdir -p "$new_mp"
+			if ! media_present "$dev"; then
+				set_placeholder "$new_mp" "$PLACEHOLDER_NONE"
+			fi
+			ensure_share "$dev" "$new_mp"
+		fi
+	fi
+}
+
+case "$ACTION" in
+	apply)
+		if ! is_pm_dev "$DEV"; then
+			# Global settings applied.
+			if enabled; then
+				"$(dirname "$0")/rc.physicalmedia" start
+			else
+				"$(dirname "$0")/rc.physicalmedia" stop
+			fi
+		fi
+		;;
+	scan)
+		"$(dirname "$0")/rc.physicalmedia" restart
+		;;
+	mount)
+		is_pm_dev "$DEV" &amp;&amp; "$(dirname "$0")/pm_mount.sh" "$DEV"
+		;;
+	umount)
+		is_pm_dev "$DEV" &amp;&amp; "$(dirname "$0")/pm_unmount.sh" "$DEV"
+		;;
+	eject)
+		is_pm_dev "$DEV" &amp;&amp; "$(dirname "$0")/pm_eject.sh" "$DEV"
+		;;
+	rename)
+		is_pm_dev "$DEV" || exit 1
+		san=$(echo "$NEW" | tr -dc 'A-Za-z0-9._ -' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+		set_custom_name "$DEV" "$san"
+		rename_unit "$DEV"
+		plog "Unit '$DEV' renamed to '$(unit_name "$DEV")'."
+		;;
+	*)
+		echo "usage: pm_apply.sh apply|scan|mount|umount|eject|rename [dev] [name]"
+		exit 1
+		;;
+esac
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/scripts/pm_common.sh" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - common functions and paths.
+
+PLG_NAME="physical.media"
+PLG_DIR="/usr/local/emhttp/plugins/${PLG_NAME}"
+CFG_DIR="/boot/config/plugins/${PLG_NAME}"
+CFG_FILE="${CFG_DIR}/${PLG_NAME}.cfg"
+DEV_DIR="${CFG_DIR}/devices"
+STATE_DIR="/var/state/${PLG_NAME}"
+MNT_ROOT="/mnt/disks"
+LOG_TAG="physical-media"
+PLACEHOLDER_NONE="[EMPTY - INSERT MEDIA]"
+PLACEHOLDER_EMPTY="[EMPTY MEDIA]"
+
+plog() { logger -t "$LOG_TAG" -- "$1" 2&gt;/dev/null; }
+
+get_cfg() {
+	local v=""
+	if [ -f "$CFG_FILE" ]; then
+		v=$(sed -n "s/^${1}=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$CFG_FILE" | head -n 1)
+	fi
+	echo "$v"
+}
+
+enabled() { [ "$(get_cfg ENABLED)" = "yes" ]; }
+
+is_pm_dev() {
+	case "$1" in
+		sr[0-9]*|fd[0-9]*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+media_present() {
+	local sz
+	[ -b "/dev/$1" ] || return 1
+	sz=$(blockdev --getsize64 "/dev/$1" 2&gt;/dev/null)
+	[ "${sz:-0}" -gt 1024 ]
+}
+
+sys_attr() {
+	local a="/sys/block/$1/device/$2"
+	if [ -f "$a" ]; then
+		tr -d '\0' &lt; "$a" | sed 's/[[:space:]]*$//'
+	fi
+}
+
+unit_type() {
+	case "$1" in
+		sr*) echo "optical" ;;
+		fd*) echo "floppy" ;;
+		*) echo "unknown" ;;
+	esac
+}
+
+# Default unit name: "&lt;Type&gt; - &lt;Vendor&gt; &lt;Model&gt;", or "&lt;Type&gt; &lt;N&gt;" when
+# the device exposes no vendor/model information.
+default_name() {
+	local dev="$1" base v m prefix idx=0 pos=0 d
+	case "$(unit_type "$dev")" in
+		optical) base="Optical Drive" ;;
+		*) base="Floppy Drive" ;;
+	esac
+	v=$(sys_attr "$dev" vendor)
+	m=$(sys_attr "$dev" model)
+	v=$(echo "$v" | tr -dc 'A-Za-z0-9._ -' | sed 's/[[:space:]]*$//')
+	m=$(echo "$m" | tr -dc 'A-Za-z0-9._ -' | sed 's/[[:space:]]*$//')
+	if [ -n "$m" ]; then
+		if [ -n "$v" ]; then
+			echo "$base - $v $m"
+		else
+			echo "$base - $m"
+		fi
+		return
+	fi
+	prefix=$(echo "$dev" | sed 's/[0-9]*$//')
+	for d in $(ls /sys/block 2&gt;/dev/null | grep "^${prefix}"); do
+		pos=$((pos + 1))
+		[ "$d" = "$dev" ] &amp;&amp; idx=$pos
+	done
+	[ "$idx" -gt 0 ] || idx=1
+	echo "$base $idx"
+}
+
+custom_name() {
+	local f="${DEV_DIR}/${1}.cfg" n=""
+	if [ -f "$f" ]; then
+		n=$(sed -n 's/^NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$f" | head -n 1)
+		n=$(echo "$n" | sed 's/[[:space:]]*$//')
+	fi
+	echo "$n"
+}
+
+set_custom_name() {
+	mkdir -p "$DEV_DIR"
+	if [ -z "$2" ]; then
+		rm -f "${DEV_DIR}/${1}.cfg"
+	else
+		echo "NAME=\"$2\"" &gt; "${DEV_DIR}/${1}.cfg"
+	fi
+}
+
+unit_name() {
+	local c
+	c=$(custom_name "$1")
+	if [ -n "$c" ]; then
+		echo "$c"
+	else
+		default_name "$1"
+	fi
+}
+
+safe_name() {
+	local n
+	n=$(echo "$1" | tr -dc 'A-Za-z0-9._ -' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+	[ -n "$n" ] || n="$1"
+	echo "$n"
+}
+
+mount_point() {
+	local mp
+	mp="${MNT_ROOT}/$(safe_name "$(unit_name "$1")")"
+	if grep -q " ${mp} " /proc/mounts 2&gt;/dev/null &amp;&amp; ! grep -q "^/dev/$1 ${mp} " /proc/mounts 2&gt;/dev/null; then
+		mp="${mp} ($1)"
+	fi
+	echo "$mp"
+}
+
+# Enumerate Physical Media devices (optical + floppy).
+list_pm_devs() {
+	ls /sys/block 2&gt;/dev/null | grep -E '^(sr|fd)[0-9]+$' | sort
+}
+
+# Current mountpoints in /proc/mounts for a device.
+device_mounts() {
+	awk -v d="/dev/$1" '$1 == d {print $2}' /proc/mounts
+}
+
+# Mountpoints under a unit's root directory (our whole-device mounts).
+unit_mounts() {
+	local mp="$1"
+	awk -v m="$mp" 'index($2, m) == 1 {print $2}' /proc/mounts
+}
+
+clear_placeholders() {
+	local mp="$1"
+	[ -d "$mp" ] || return 0
+	rm -f "$mp/$PLACEHOLDER_NONE" "$mp/$PLACEHOLDER_EMPTY" 2&gt;/dev/null
+}
+
+set_placeholder() {
+	local mp="$1" txt="$2"
+	mkdir -p "$mp"
+	rm -f "$mp/$PLACEHOLDER_NONE" "$mp/$PLACEHOLDER_EMPTY" 2&gt;/dev/null
+	touch "$mp/$txt" 2&gt;/dev/null
+}
+
+# SMB exposure through Unassigned Devices' own mechanism (UD is a dependency).
+smb_add() {
+	[ -f /usr/local/emhttp/plugins/unassigned.devices/include/lib.php ] || return 1
+	php -r '
+		chdir("/usr/local/emhttp");
+		require("plugins/unassigned.devices/include/lib.php");
+		add_smb_share($argv[1], $argv[2] === "1", $argv[3] === "1");
+	' "$1" "$2" "$3" 2&gt;/dev/null
+}
+
+smb_rm() {
+	[ -f /usr/local/emhttp/plugins/unassigned.devices/include/lib.php ] || return 1
+	php -r '
+		chdir("/usr/local/emhttp");
+		require("plugins/unassigned.devices/include/lib.php");
+		rm_smb_share($argv[1]);
+	' "$1" 2&gt;/dev/null
+}
+
+# Ensure a Samba share exists for a unit root (even when no media is inserted).
+# Usage: ensure_share &lt;devname&gt; &lt;mountpoint&gt;
+ensure_share() {
+	local mp="$2" rw="0" fat="0" opts
+	if ! enabled || [ "$(get_cfg SHARE)" != "yes" ]; then
+		return 0
+	fi
+	mkdir -p "$mp"
+	opts=$(awk -v m="$mp" 'index($2, m) == 1 {print $4; exit}' /proc/mounts)
+	case "$opts" in
+		*ro*) rw="0" ;;
+		"") rw="1" ;;
+		*) rw="1" ;;
+	esac
+	fat="0"
+	smb_add "$mp" "$rw" "$fat"
+}
+
+remove_share() {
+	smb_rm "$1"
+}
+
+unmount_all_dev() {
+	local mp
+	for mp in $(device_mounts "$1"); do
+		umount "$mp" 2&gt;/dev/null || umount -l "$mp" 2&gt;/dev/null
+	done
+	for mp in $(unit_mounts "$1"); do
+		umount "$mp" 2&gt;/dev/null || umount -l "$mp" 2&gt;/dev/null
+	done
+}
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/scripts/pm_eject.sh" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - eject optical media.
+# Usage: pm_eject.sh &lt;devname&gt;
+source "$(dirname "$0")/pm_common.sh"
+
+DEV="$1"
+case "$DEV" in sr[0-9]*) : ;; *) echo "Error: eject only works on optical drives." ; exit 1 ;; esac
+[ -b "/dev/$DEV" ] || { echo "Error: '/dev/$DEV' does not exist." ; exit 1; }
+
+MP=$(mount_point "$DEV")
+unmount_all_dev "$DEV"
+
+if command -v eject &gt;/dev/null 2&gt;&amp;1; then
+	eject "/dev/$DEV" 2&gt;/dev/null || eject -X "/dev/$DEV" 2&gt;/dev/null
+else
+	hdparm -e "/dev/$DEV" 2&gt;/dev/null
+fi
+
+if ! media_present "$DEV"; then
+	set_placeholder "$MP" "$PLACEHOLDER_NONE"
+fi
+plog "Ejected media from '/dev/$DEV'."
+echo "Ejected."
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/scripts/pm_event.sh" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - udev event handler (invoked from the udev rule).
+# Usage: pm_event.sh &lt;add|remove|change&gt; &lt;devname&gt;
+# Returns immediately; the work is done in the background so udev is not blocked.
+source "$(dirname "$0")/pm_common.sh"
+
+ACTION="$1"
+DEV="$2"
+
+is_pm_dev "$DEV" || exit 0
+enabled || exit 0
+
+(
+	sleep 2  # let the kernel settle after the event
+
+	case "$ACTION" in
+		remove)
+			MP=$(mount_point "$DEV")
+			unmount_all_dev "$DEV"
+			remove_share "$MP"
+			rm -rf "$MP" 2&gt;/dev/null
+			plog "Device '/dev/$DEV' removed."
+			;;
+		add)
+			if [ "$(get_cfg AUTOMOUNT)" = "yes" ]; then
+				"$(dirname "$0")/pm_mount.sh" "$DEV"
+			else
+				MP=$(mount_point "$DEV")
+				if ! media_present "$DEV"; then
+					set_placeholder "$MP" "$PLACEHOLDER_NONE"
+				fi
+				ensure_share "$DEV" "$MP"
+			fi
+			plog "Device '/dev/$DEV' added."
+			;;
+		change)
+			# Media changed (disc inserted/ejected/retouched): re-mount cleanly.
+			MP=$(mount_point "$DEV")
+			unmount_all_dev "$DEV"
+			clear_placeholders "$MP"
+			if media_present "$DEV"; then
+				if [ "$(get_cfg AUTOMOUNT)" = "yes" ] || [ -n "$(grep " ${MP}/\? " /proc/mounts 2&gt;/dev/null)" ]; then
+					"$(dirname "$0")/pm_mount.sh" "$DEV"
+				else
+					set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
+					ensure_share "$DEV" "$MP"
+				fi
+			else
+				set_placeholder "$MP" "$PLACEHOLDER_NONE"
+				ensure_share "$DEV" "$MP"
+			fi
+			plog "Media change on '/dev/$DEV'."
+			;;
+	esac
+) &gt;/dev/null 2&gt;&amp;1 &amp;
+
+exit 0
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/scripts/pm_mount.sh" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - mount a whole-device medium (optical/floppy).
+# Usage: pm_mount.sh &lt;devname&gt;   e.g. 'pm_mount.sh sr0'
+source "$(dirname "$0")/pm_common.sh"
+
+DEV="$1"
+is_pm_dev "$DEV" || { echo "Error: '$DEV' is not a physical media device." ; exit 1; }
+[ -b "/dev/$DEV" ] || { echo "Error: '/dev/$DEV' does not exist." ; exit 1; }
+
+MP=$(mount_point "$DEV")
+
+# Already mounted? Nothing to do.
+if [ -n "$(unit_mounts "$MP")" ]; then
+	echo "'$DEV' is already mounted at '$MP'."
+	ensure_share "$DEV" "$MP"
+	exit 0
+fi
+
+mkdir -p "$MP"
+
+# No media in the drive: empty share with an 'insert media' placeholder.
+if ! media_present "$DEV"; then
+	set_placeholder "$MP" "$PLACEHOLDER_NONE"
+	ensure_share "$DEV" "$MP"
+	plog "No media in '/dev/$DEV'. Share '$MP' shows '$PLACEHOLDER_NONE'."
+	echo "No media."
+	exit 0
+fi
+
+# Multi-partition media: mount each partition as a folder inside the unit share.
+PARTS=$(lsblk -nlo NAME,FSTYPE "/dev/$DEV" 2&gt;/dev/null | awk '$2 != "" &amp;&amp; $1 != "'"$DEV"'" {print $1}')
+if [ -n "$(echo "$PARTS" | tr -d '[:space:]')" ]; then
+	COUNT=0
+	for part in $PARTS; do
+		pfs=$(lsblk -nlo FSTYPE "/dev/$part" 2&gt;/dev/null | head -n 1)
+		[ -n "$pfs" ] || continue
+		plabel=$(lsblk -nlo LABEL "/dev/$part" 2&gt;/dev/null | head -n 1)
+		sub=$(safe_name "${plabel:-Partition $((COUNT + 1))}")
+		mkdir -p "$MP/$sub"
+		case "$pfs" in
+			iso9660|udf) opts="-o ro" ;;
+			*) opts="" ;;
+		esac
+		if mount -t "$pfs" $opts "/dev/$part" "$MP/$sub" 2&gt;/dev/null; then
+			COUNT=$((COUNT + 1))
+			plog "Mounted '/dev/$part' ($pfs) at '$MP/$sub'."
+		else
+			plog "Error: cannot mount '/dev/$part' ($pfs)."
+		fi
+	done
+	if [ "$COUNT" -eq 0 ]; then
+		set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
+	fi
+	clear_placeholders "$MP"
+	[ "$COUNT" -eq 0 ] &amp;&amp; set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
+	ensure_share "$DEV" "$MP"
+	echo "Mounted $COUNT partition(s)."
+	exit 0
+fi
+
+# Single filesystem on the whole device.
+FS=$(blkid -o value -s TYPE "/dev/$DEV" 2&gt;/dev/null | head -n 1)
+[ -n "$FS" ] || FS=$(lsblk -nlo FSTYPE "/dev/$DEV" 2&gt;/dev/null | grep -v '^$' | head -n 1)
+
+# Media present but no usable file system (blank/format-free disc, blank floppy).
+if [ -z "$FS" ]; then
+	set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
+	ensure_share "$DEV" "$MP"
+	plog "'/dev/$DEV' has media but no recognizable file system. Share shows '$PLACEHOLDER_EMPTY'."
+	echo "Empty media."
+	exit 0
+fi
+
+clear_placeholders "$MP"
+
+case "$FS" in
+	iso9660|udf|udf_filesystem) OPTS="-o ro" ; RW="0" ;;
+	vfat|fat|fat32|exfat|ntfs|hfs+|ext2|ext3|ext4|btrfs|xfs) OPTS="" ; RW="1" ;;
+	*) OPTS="-o ro" ; RW="0" ;;
+esac
+
+if mount -t "$FS" $OPTS "/dev/$DEV" "$MP" 2&gt;/dev/null; then
+	plog "Mounted '/dev/$DEV' ($FS) at '$MP'."
+	# Read-only medium with no files: show the empty-media placeholder.
+	if [ "$RW" = "0" ] &amp;&amp; [ -z "$(ls -A "$MP" 2&gt;/dev/null)" ]; then
+		set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
+	fi
+	ensure_share "$DEV" "$MP"
+	echo "Mounted."
+else
+	set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
+	ensure_share "$DEV" "$MP"
+	plog "Error: cannot mount '/dev/$DEV' ($FS)."
+	echo "Mount failed."
+	exit 1
+fi
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/scripts/pm_scan.sh" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - device scan.
+# Usage: pm_scan.sh list   -&gt; one line per unit: dev|type|name|media|fstype|mountpoint|mounted
+source "$(dirname "$0")/pm_common.sh"
+
+ACTION="${1:-list}"
+
+case "$ACTION" in
+	list)
+		for dev in $(list_pm_devs); do
+			mp=$(mount_point "$dev")
+			if media_present "$dev"; then media="yes"; else media="no"; fi
+			fs=$(blkid -o value -s TYPE "/dev/$dev" 2&gt;/dev/null | head -n 1)
+			[ -n "$fs" ] || fs=$(lsblk -nlo FSTYPE "/dev/$dev" 2&gt;/dev/null | grep -v '^$' | head -n 1)
+			mounted="no"
+			mp2=$(unit_mounts "$mp" | head -n 1)
+			[ -n "$mp2" ] &amp;&amp; mounted="yes"
+			echo "${dev}|$(unit_type "$dev")|$(unit_name "$dev")|${media}|${fs}|${mp}|${mounted}"
+		done
+		;;
+	*)
+		echo "usage: pm_scan.sh list"
+		exit 1
+		;;
+esac
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/scripts/pm_unmount.sh" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - unmount a unit. Share remains, folder shows empty.
+# Usage: pm_unmount.sh &lt;devname&gt;
+source "$(dirname "$0")/pm_common.sh"
+
+DEV="$1"
+is_pm_dev "$DEV" || { echo "Error: '$DEV' is not a physical media device." ; exit 1; }
+
+MP=$(mount_point "$DEV")
+if [ -z "$(unit_mounts "$MP")" ]; then
+	echo "'$DEV' is not mounted."
+	exit 0
+fi
+
+unmount_all_dev "$DEV"
+if [ -n "$(unit_mounts "$MP")" ]; then
+	plog "Error: '/dev/$DEV' could not be fully unmounted (busy?)."
+	echo "Unmount failed (device busy?)."
+	exit 1
+fi
+
+plog "Unmounted '/dev/$DEV' from '$MP'."
+# If the drive still holds no media, fall back to the 'insert media' placeholder.
+if ! media_present "$DEV"; then
+	set_placeholder "$MP" "$PLACEHOLDER_NONE"
+fi
+ensure_share "$DEV" "$MP"
+echo "Unmounted."
+
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia" Mode="0775">
+<INLINE>
+#!/bin/bash
+# Physical Media - plugin start/stop controller.
+# Usage: rc.physicalmedia start|stop|restart|scan
+source "$(dirname "$0")/pm_common.sh"
+
+RULES_FILE="/etc/udev/rules.d/99-physical-media.rules"
+
+install_rules() {
+	mkdir -p /etc/udev/rules.d
+	cat &gt; "$RULES_FILE" &lt;&lt;EOF
+# Physical Media plugin - optical and floppy drives
+SUBSYSTEM=="block", KERNEL=="sr[0-9]*", ACTION=="add",    RUN+="${PLG_DIR}/scripts/pm_event.sh add %k"
+SUBSYSTEM=="block", KERNEL=="sr[0-9]*", ACTION=="remove", RUN+="${PLG_DIR}/scripts/pm_event.sh remove %k"
+SUBSYSTEM=="block", KERNEL=="sr[0-9]*", ACTION=="change", ENV{DISK_MEDIA_CHANGE}=="1", RUN+="${PLG_DIR}/scripts/pm_event.sh change %k"
+SUBSYSTEM=="block", KERNEL=="fd[0-9]*", ACTION=="add",    RUN+="${PLG_DIR}/scripts/pm_event.sh add %k"
+SUBSYSTEM=="block", KERNEL=="fd[0-9]*", ACTION=="remove", RUN+="${PLG_DIR}/scripts/pm_event.sh remove %k"
+SUBSYSTEM=="block", KERNEL=="fd[0-9]*", ACTION=="change", ENV{DISK_MEDIA_CHANGE}=="1", RUN+="${PLG_DIR}/scripts/pm_event.sh change %k"
+EOF
+	udevadm control --reload 2&gt;/dev/null
+}
+
+remove_rules() {
+	rm -f "$RULES_FILE"
+	udevadm control --reload 2&gt;/dev/null
+}
+
+do_start() {
+	mkdir -p "$STATE_DIR"
+	install_rules
+	# Make every known unit visible (share + placeholder) and mount media if set to automount.
+	for dev in $(list_pm_devs); do
+		mp=$(mount_point "$dev")
+		if ! media_present "$dev"; then
+			mkdir -p "$mp"
+			set_placeholder "$mp" "$PLACEHOLDER_NONE"
+			ensure_share "$dev" "$mp"
+		elif [ "$(get_cfg AUTOMOUNT)" = "yes" ]; then
+			"$(dirname "$0")/pm_mount.sh" "$dev"
+		else
+			mkdir -p "$mp"
+			ensure_share "$dev" "$mp"
+		fi
+	done
+	plog "Plugin started."
+}
+
+do_stop() {
+	remove_rules
+	for dev in $(list_pm_devs); do
+		mp=$(mount_point "$dev")
+		unmount_all_dev "$dev"
+		remove_share "$mp"
+	done
+	plog "Plugin stopped."
+}
+
+case "$1" in
+	start)
+		if enabled; then do_start; fi
+		;;
+	stop)
+		do_stop
+		;;
+	restart|scan)
+		if enabled; then do_stop; do_start; fi
+		;;
+	*)
+		echo "usage: rc.physicalmedia start|stop|restart"
+		exit 1
+		;;
+esac
+
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="post-install">
+<INLINE>
+mkdir -p /boot/config/plugins/physical.media/devices /var/state/physical.media
+if [ ! -f /boot/config/plugins/physical.media/physical.media.cfg ]; then
+cp /usr/local/emhttp/plugins/physical.media/default.cfg /boot/config/plugins/physical.media/physical.media.cfg
+fi
+/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia start
+echo ""
+echo "Physical Media installed. Enable it on the Settings/Physical Media page."
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia stop 2&gt;/dev/null
+rm -f /etc/udev/rules.d/99-physical-media.rules
+udevadm control --reload 2&gt;/dev/null
+rm -rf /usr/local/emhttp/plugins/physical.media /var/state/physical.media
+echo "Physical Media has been uninstalled. Settings kept in /boot/config/plugins/physical.media."
+</INLINE>
+</FILE>
+
+</PLUGIN>

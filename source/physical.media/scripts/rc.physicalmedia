@@ -1,0 +1,71 @@
+#!/bin/bash
+# Physical Media - plugin start/stop controller.
+# Usage: rc.physicalmedia start|stop|restart|scan
+source "$(dirname "$0")/pm_common.sh"
+
+RULES_FILE="/etc/udev/rules.d/99-physical-media.rules"
+
+install_rules() {
+	mkdir -p /etc/udev/rules.d
+	cat > "$RULES_FILE" <<EOF
+# Physical Media plugin - optical and floppy drives
+SUBSYSTEM=="block", KERNEL=="sr[0-9]*", ACTION=="add",    RUN+="${PLG_DIR}/scripts/pm_event.sh add %k"
+SUBSYSTEM=="block", KERNEL=="sr[0-9]*", ACTION=="remove", RUN+="${PLG_DIR}/scripts/pm_event.sh remove %k"
+SUBSYSTEM=="block", KERNEL=="sr[0-9]*", ACTION=="change", ENV{DISK_MEDIA_CHANGE}=="1", RUN+="${PLG_DIR}/scripts/pm_event.sh change %k"
+SUBSYSTEM=="block", KERNEL=="fd[0-9]*", ACTION=="add",    RUN+="${PLG_DIR}/scripts/pm_event.sh add %k"
+SUBSYSTEM=="block", KERNEL=="fd[0-9]*", ACTION=="remove", RUN+="${PLG_DIR}/scripts/pm_event.sh remove %k"
+SUBSYSTEM=="block", KERNEL=="fd[0-9]*", ACTION=="change", ENV{DISK_MEDIA_CHANGE}=="1", RUN+="${PLG_DIR}/scripts/pm_event.sh change %k"
+EOF
+	udevadm control --reload 2>/dev/null
+}
+
+remove_rules() {
+	rm -f "$RULES_FILE"
+	udevadm control --reload 2>/dev/null
+}
+
+do_start() {
+	mkdir -p "$STATE_DIR"
+	install_rules
+	# Make every known unit visible (share + placeholder) and mount media if set to automount.
+	for dev in $(list_pm_devs); do
+		mp=$(mount_point "$dev")
+		if ! media_present "$dev"; then
+			mkdir -p "$mp"
+			set_placeholder "$mp" "$PLACEHOLDER_NONE"
+			ensure_share "$dev" "$mp"
+		elif [ "$(get_cfg AUTOMOUNT)" = "yes" ]; then
+			"$(dirname "$0")/pm_mount.sh" "$dev"
+		else
+			mkdir -p "$mp"
+			ensure_share "$dev" "$mp"
+		fi
+	done
+	plog "Plugin started."
+}
+
+do_stop() {
+	remove_rules
+	for dev in $(list_pm_devs); do
+		mp=$(mount_point "$dev")
+		unmount_all_dev "$dev"
+		remove_share "$mp"
+	done
+	plog "Plugin stopped."
+}
+
+case "$1" in
+	start)
+		if enabled; then do_start; fi
+		;;
+	stop)
+		do_stop
+		;;
+	restart|scan)
+		if enabled; then do_stop; do_start; fi
+		;;
+	*)
+		echo "usage: rc.physicalmedia start|stop|restart"
+		exit 1
+		;;
+esac

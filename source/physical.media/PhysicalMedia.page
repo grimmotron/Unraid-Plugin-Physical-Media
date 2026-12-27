@@ -1,0 +1,80 @@
+Menu="Main"
+Title="Physical Media"
+Cond="$var['md_device'] != ''"
+Icon="fa-compact-disc"
+---
+<?php
+/* Physical Media - Main page section (appears below Unassigned Devices). */
+
+$pm_plugin = "physical.media";
+$pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";
+$pm_cfg = parse_plugin_cfg($pm_plugin);
+$pm_enabled = ($pm_cfg['ENABLED'] ?? 'no') == 'yes';
+
+/* Gather the device list from the scan script. */
+$pm_rows = [];
+exec("{$pm_dir}/scripts/pm_scan.sh list 2>/dev/null", $pm_lines);
+foreach ($pm_lines as $pm_line) {
+	$f = explode('|', $pm_line);
+	if (count($f) >= 7) {
+		$pm_rows[] = [
+			'dev' => $f[0], 'type' => $f[1], 'name' => $f[2],
+			'media' => $f[3], 'fs' => $f[4], 'mp' => $f[5], 'mounted' => $f[6],
+		];
+	}
+}
+
+function pm_button($action, $dev, $label, $color) {
+	return "<button type='button' class='nbtn' style='background-color:{$color}' onclick=\"pm_action('{$action}','{$dev}')\">{$label}</button>";
+}
+?>
+
+<?autov('/plugins/'.$pm_plugin.'/include/physicalmedia.css') . "\n"; ?>
+
+<script>
+function pm_action(action, dev) {
+	$.post('/update.php', {
+		'#file': '/boot/config/plugins/physical.media/physical.media.cfg',
+		'#command': '/usr/local/emhttp/plugins/physical.media/scripts/pm_apply.sh',
+		'#arg[1]': action,
+		'#arg[2]': dev
+	}, function() { setTimeout(function(){ location.reload(); }, 500); });
+}
+</script>
+
+<table class='u-table' style='width:auto;max-width:100%'>
+	<tr>
+		<th>Unit</th><th>Device</th><th>Type</th><th>Media</th><th>File system</th><th>Mount point</th><th>Actions</th>
+	</tr>
+	<? if (empty($pm_rows)) : ?>
+	<tr><td colspan='7' class='text-align'>No optical or floppy drives detected. Use <i>Scan</i> to search.</td></tr>
+	<? elseif (! $pm_enabled) : ?>
+	<tr><td colspan='7' class='text-align'>Physical Media is <b>disabled</b>. Enable it on the <a href='/Settings/PhysicalMedia'>Physical Media settings</a> page.</td></tr>
+	<? else : ?>
+	<? foreach ($pm_rows as $r) : ?>
+	<tr>
+		<td><?=(htmlspecialchars($r['name']))?></td>
+		<td>/dev/<?=$r['dev']?></td>
+		<td><?=ucfirst($r['type'])?></td>
+		<td><?=$r['media'] == 'yes' ? 'Present' : 'No media'?></td>
+		<td><?=($r['fs'] ?: '-')?></td>
+		<td><?=($r['mounted'] == 'yes' ? htmlspecialchars($r['mp']) : '-')?></td>
+		<td>
+			<? if ($r['mounted'] == 'yes') : ?>
+			<?=pm_button('umount', $r['dev'], 'Unmount', '#606a74')?>
+			<? else : ?>
+			<?=pm_button('mount', $r['dev'], 'Mount', '#4a90d9')?>
+			<? endif ?>
+			<? if ($r['type'] == 'optical') : ?>
+			<?=pm_button('eject', $r['dev'], 'Eject', '#c0c0c0; color:#000')?>
+			<? endif ?>
+		</td>
+	</tr>
+	<? endforeach ?>
+	<? endif ?>
+	<tr>
+		<td colspan='7'>
+			<button type='button' class='nbtn' onclick="pm_action('scan','')">Scan / Rescan</button>
+		</td>
+	</tr>
+</table>

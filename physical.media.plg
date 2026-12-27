@@ -1,11 +1,14 @@
 <?xml version='1.0' standalone='yes'?>
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "physical.media">
-<!ENTITY author    "strata">
+<!ENTITY author    "grimmotron">
 <!ENTITY version   "2026.12.27">
 <!ENTITY launch    "Settings/Physical Media">
+<!ENTITY gitURL    "https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main">
+<!ENTITY pluginURL "&gitURL;/&name;.plg">
+<!ENTITY supportURL "https://github.com/grimmotron/Unraid-Plugin-Physical-Media">
 ]>
-<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="fa-compact-disc" min="6.12.0">
+<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" support="&supportURL;" icon="fa-compact-disc" min="6.12.0">
 
 <CHANGES>
 ###&name;

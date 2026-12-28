@@ -87,33 +87,33 @@ function pm_reset(dev) { pm_post({'#arg[1]': 'rename', '#arg[2]': dev, '#arg[3]'
 function pm_toggle() {
 	var on = document.getElementById('pm_switch').checked;
 	pm_post({'#arg[1]': 'apply', 'ENABLED': on ? 'yes' : 'no',
-		'AUTOMOUNT': '&lt;?= $pm_automount ? 'yes' : 'no' ?&gt;',
-		'SHARE': '&lt;?= $pm_share ? 'yes' : 'no' ?&gt;'}, 600);
+		'AUTOMOUNT': document.getElementById('pm_automount').value,
+		'SHARE': document.getElementById('pm_share').value}, 600);
+}
+function pm_save() {
+	pm_post({'#arg[1]': 'apply', 'ENABLED': 'yes',
+		'AUTOMOUNT': document.getElementById('pm_automount').value,
+		'SHARE': document.getElementById('pm_share').value}, 600);
 }
 &lt;/script&gt;
 
-&lt;p markdown="1"&gt;
+&lt;form markdown="1"&gt;
 Turn this switch &lt;b&gt;on&lt;/b&gt; to enable detection and sharing of optical and floppy drives. &lt;b&gt;When off, the plugin does nothing.&lt;/b&gt;
 :
 &lt;label class="switch-button"&gt;
 	&lt;input type="checkbox" id="pm_switch" &lt;?= $pm_enabled ? 'checked' : '' ?&gt; onchange="pm_toggle()"&gt;
 	&lt;span class="toggle-slider"&gt;&lt;/span&gt;
 &lt;/label&gt;
-&lt;/p&gt;
+&lt;/form&gt;
 
 &lt;? if (! $pm_enabled) : ?&gt;
 &lt;p class='text-align'&gt;&lt;i&gt;Physical Media is currently disabled. Nothing will be detected or shared.&lt;/i&gt;&lt;/p&gt;
 &lt;? else : ?&gt;
 
-&lt;form markdown="1" method="POST" action="/update.php" target="progressFrame"&gt;
-&lt;input type="hidden" name="#file" value="&lt;?=$pm_plugin?&gt;/&lt;?=$pm_plugin?&gt;.cfg"&gt;
-&lt;input type="hidden" name="#command" value="&lt;?=$pm_dir?&gt;/scripts/pm_apply.sh"&gt;
-&lt;input type="hidden" name="#arg[1]" value="apply"&gt;
-&lt;input type="hidden" name="ENABLED" value="yes"&gt;
-
+&lt;form markdown="1"&gt;
 Automount media when inserted:
 :
-&lt;select name="AUTOMOUNT" style="width:120px"&gt;
+&lt;select id="pm_automount" style="width:120px"&gt;
 	&lt;option value="no"  &lt;?= $pm_automount ? '' : 'selected' ?&gt;&gt;No&lt;/option&gt;
 	&lt;option value="yes" &lt;?= $pm_automount ? 'selected' : '' ?&gt;&gt;Yes&lt;/option&gt;
 &lt;/select&gt;
@@ -121,13 +121,13 @@ Automount media when inserted:
 
 Share units over SMB:
 :
-&lt;select name="SHARE" style="width:120px"&gt;
+&lt;select id="pm_share" style="width:120px"&gt;
 	&lt;option value="no"  &lt;?= $pm_share ? '' : 'selected' ?&gt;&gt;No&lt;/option&gt;
 	&lt;option value="yes" &lt;?= $pm_share ? 'selected' : '' ?&gt;&gt;Yes&lt;/option&gt;
 &lt;/select&gt;
 &lt;blockquote class="inline_help"&gt;Uses the Unassigned Devices mechanism to expose each unit as a network share.&lt;/blockquote&gt;
 
-&lt;input type="submit" value="_(Apply)_"&gt;&lt;input type="button" value="_(Done)_" onclick="done()"&gt;
+&lt;input type="button" value="_(Apply)_" onclick="pm_save()"&gt;&lt;input type="button" value="_(Done)_" onclick="done()"&gt;
 &lt;/form&gt;
 
 &lt;table class='u-table' style='width:auto;max-width:100%'&gt;
@@ -189,6 +189,8 @@ Share units over SMB:
 
 <FILE Name="/usr/local/emhttp/plugins/physical.media/README.md" Mode="0644">
 <INLINE>
+**Physical Media support for UNRAID**
+
 **Physical Media** detects optical drives (CD/DVD/HD-DVD/Blu-ray) and floppy drives, and mounts and shares them like Unassigned Devices does for disk drives. Each unit gets its own network share under /mnt/disks for archival use. Click this plugin's icon to open the Physical Media page, flip the switch on (default is OFF), and press Scan / Rescan. Requires Unassigned Devices.
 
 </INLINE>
@@ -280,7 +282,7 @@ NEW="$3"
 
 rename_unit() {
 	dev="$1"
-	old_mp=$(mount_point "$dev")
+	old_mp="$2"
 	# Move any current mounts to the new mount point.
 	mounted=""; subdirs=""
 	for m in $(unit_mounts "$old_mp"); do
@@ -307,6 +309,7 @@ rename_unit() {
 
 case "$ACTION" in
 	apply)
+		plog "apply: ENABLED=$(get_cfg ENABLED) AUTOMOUNT=$(get_cfg AUTOMOUNT) SHARE=$(get_cfg SHARE)"
 		if ! is_pm_dev "$DEV"; then
 			# Global settings applied.
 			if enabled; then
@@ -331,8 +334,11 @@ case "$ACTION" in
 	rename)
 		is_pm_dev "$DEV" || exit 1
 		san=$(echo "$NEW" | tr -dc 'A-Za-z0-9._ -' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+		# Capture the OLD mount point before the custom name changes, so the
+		# old SMB share is the one that actually gets removed.
+		old_mp=$(mount_point "$DEV")
 		set_custom_name "$DEV" "$san"
-		rename_unit "$DEV"
+		rename_unit "$DEV" "$old_mp"
 		plog "Unit '$DEV' renamed to '$(unit_name "$DEV")'."
 		;;
 	*)

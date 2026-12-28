@@ -49,33 +49,33 @@ function pm_reset(dev) { pm_post({'#arg[1]': 'rename', '#arg[2]': dev, '#arg[3]'
 function pm_toggle() {
 	var on = document.getElementById('pm_switch').checked;
 	pm_post({'#arg[1]': 'apply', 'ENABLED': on ? 'yes' : 'no',
-		'AUTOMOUNT': '<?= $pm_automount ? 'yes' : 'no' ?>',
-		'SHARE': '<?= $pm_share ? 'yes' : 'no' ?>'}, 600);
+		'AUTOMOUNT': document.getElementById('pm_automount').value,
+		'SHARE': document.getElementById('pm_share').value}, 600);
+}
+function pm_save() {
+	pm_post({'#arg[1]': 'apply', 'ENABLED': 'yes',
+		'AUTOMOUNT': document.getElementById('pm_automount').value,
+		'SHARE': document.getElementById('pm_share').value}, 600);
 }
 </script>
 
-<p markdown="1">
+<form markdown="1">
 Turn this switch <b>on</b> to enable detection and sharing of optical and floppy drives. <b>When off, the plugin does nothing.</b>
 :
 <label class="switch-button">
 	<input type="checkbox" id="pm_switch" <?= $pm_enabled ? 'checked' : '' ?> onchange="pm_toggle()">
 	<span class="toggle-slider"></span>
 </label>
-</p>
+</form>
 
 <? if (! $pm_enabled) : ?>
 <p class='text-align'><i>Physical Media is currently disabled. Nothing will be detected or shared.</i></p>
 <? else : ?>
 
-<form markdown="1" method="POST" action="/update.php" target="progressFrame">
-<input type="hidden" name="#file" value="<?=$pm_plugin?>/<?=$pm_plugin?>.cfg">
-<input type="hidden" name="#command" value="<?=$pm_dir?>/scripts/pm_apply.sh">
-<input type="hidden" name="#arg[1]" value="apply">
-<input type="hidden" name="ENABLED" value="yes">
-
+<form markdown="1">
 Automount media when inserted:
 :
-<select name="AUTOMOUNT" style="width:120px">
+<select id="pm_automount" style="width:120px">
 	<option value="no"  <?= $pm_automount ? '' : 'selected' ?>>No</option>
 	<option value="yes" <?= $pm_automount ? 'selected' : '' ?>>Yes</option>
 </select>
@@ -83,13 +83,13 @@ Automount media when inserted:
 
 Share units over SMB:
 :
-<select name="SHARE" style="width:120px">
+<select id="pm_share" style="width:120px">
 	<option value="no"  <?= $pm_share ? '' : 'selected' ?>>No</option>
 	<option value="yes" <?= $pm_share ? 'selected' : '' ?>>Yes</option>
 </select>
 <blockquote class="inline_help">Uses the Unassigned Devices mechanism to expose each unit as a network share.</blockquote>
 
-<input type="submit" value="_(Apply)_"><input type="button" value="_(Done)_" onclick="done()">
+<input type="button" value="_(Apply)_" onclick="pm_save()"><input type="button" value="_(Done)_" onclick="done()">
 </form>
 
 <table class='u-table' style='width:auto;max-width:100%'>

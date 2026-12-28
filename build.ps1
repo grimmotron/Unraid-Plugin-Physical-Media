@@ -1,7 +1,7 @@
 # Builds physical.media.plg from the source/ tree.
 # Usage: pwsh -File build.ps1
 $ErrorActionPreference = 'Stop'
-$root = if ($PSScriptRoot) { $PSScriptRoot } else { 'U:\Dev\Unraid-Plugin-Physical-Media' }
+$root = if ($PSScriptRoot) { $PSScriptRoot } else { 'C:\Users\theto\Desktop\Unraid-Plugin-Physical-Media' }
 $src  = Join-Path $root 'source\physical.media'
 $out  = Join-Path $root 'physical.media.plg'
 

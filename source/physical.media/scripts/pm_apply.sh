@@ -15,7 +15,7 @@ NEW="$3"
 
 rename_unit() {
 	dev="$1"
-	old_mp=$(mount_point "$dev")
+	old_mp="$2"
 	# Move any current mounts to the new mount point.
 	mounted=""; subdirs=""
 	for m in $(unit_mounts "$old_mp"); do
@@ -42,6 +42,7 @@ rename_unit() {
 
 case "$ACTION" in
 	apply)
+		plog "apply: ENABLED=$(get_cfg ENABLED) AUTOMOUNT=$(get_cfg AUTOMOUNT) SHARE=$(get_cfg SHARE)"
 		if ! is_pm_dev "$DEV"; then
 			# Global settings applied.
 			if enabled; then
@@ -66,8 +67,11 @@ case "$ACTION" in
 	rename)
 		is_pm_dev "$DEV" || exit 1
 		san=$(echo "$NEW" | tr -dc 'A-Za-z0-9._ -' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+		# Capture the OLD mount point before the custom name changes, so the
+		# old SMB share is the one that actually gets removed.
+		old_mp=$(mount_point "$DEV")
 		set_custom_name "$DEV" "$san"
-		rename_unit "$DEV"
+		rename_unit "$DEV" "$old_mp"
 		plog "Unit '$DEV' renamed to '$(unit_name "$DEV")'."
 		;;
 	*)

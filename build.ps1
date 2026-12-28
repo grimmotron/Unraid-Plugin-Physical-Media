@@ -1,0 +1,99 @@
+# Builds physical.media.plg from the source/ tree.
+# Usage: pwsh -File build.ps1
+$ErrorActionPreference = 'Stop'
+$root = if ($PSScriptRoot) { $PSScriptRoot } else { 'U:\Dev\Unraid-Plugin-Physical-Media' }
+$src  = Join-Path $root 'source\physical.media'
+$out  = Join-Path $root 'physical.media.plg'
+
+$version = Get-Date -Format 'yyyy.MM.dd'
+
+# Icon: whatever PNG sits in images/ (only the file name goes in the .plg).
+$pngFile = Get-ChildItem -Path (Join-Path $src 'images') -Filter '*.png' | Select-Object -First 1
+if (-not $pngFile) { throw "No .png icon found under $src\images" }
+
+function XmlEscape([string]$s) {
+    ($s -replace '&', '&amp;') -replace '<', '&lt;' -replace '>', '&gt;'
+}
+
+$sb = [System.Text.StringBuilder]::new()
+
+[void]$sb.AppendLine("<?xml version='1.0' standalone='yes'?>")
+[void]$sb.AppendLine('<!DOCTYPE PLUGIN [')
+[void]$sb.AppendLine("<!ENTITY name      `"physical.media`">")
+[void]$sb.AppendLine('<!ENTITY author    "&lt;b&gt;GRIMMOTRON&lt;/b&gt;">')
+[void]$sb.AppendLine("<!ENTITY version   `"$version`">")
+[void]$sb.AppendLine('<!ENTITY launch    "Main/PhysicalMedia">')
+[void]$sb.AppendLine('<!ENTITY gitURL    "https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main">')
+[void]$sb.AppendLine('<!ENTITY pluginURL "&gitURL;/&name;.plg">')
+[void]$sb.AppendLine('<!ENTITY supportURL "https://github.com/grimmotron/Unraid-Plugin-Physical-Media">')
+[void]$sb.AppendLine(']>')
+[void]$sb.AppendLine("<PLUGIN name=`"&name;`" author=`"&author;`" version=`"&version;`" launch=`"&launch;`" pluginURL=`"&pluginURL;`" support=`"&supportURL;`" icon=`"$($pngFile.Name)`" min=`"6.12.0`">")
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('<CHANGES>')
+[void]$sb.AppendLine('###&name;')
+[void]$sb.AppendLine('###&version;')
+[void]$sb.AppendLine('- Initial release: optical and floppy drive detection, mounting, SMB sharing (via Unassigned Devices), Main-page section, enable toggle (default OFF).')
+[void]$sb.AppendLine('</CHANGES>')
+[void]$sb.AppendLine('')
+
+# Pre-install: require Unassigned Devices.
+[void]$sb.AppendLine('<FILE Run="/bin/bash" Method="pre-install">')
+[void]$sb.AppendLine('<INLINE>')
+[void]$sb.AppendLine('if [ ! -f /boot/config/plugins/unassigned.devices.plg ] &amp;&amp; [ ! -d /usr/local/emhttp/plugins/unassigned.devices ]; then')
+[void]$sb.AppendLine('echo "Physical Media requires the Unassigned Devices plugin. Install Unassigned Devices first."')
+[void]$sb.AppendLine('exit 1')
+[void]$sb.AppendLine('fi')
+[void]$sb.AppendLine('</INLINE>')
+[void]$sb.AppendLine('</FILE>')
+[void]$sb.AppendLine('')
+
+# Install every source file as an inline FILE entry (PNGs handled separately in post-install).
+Get-ChildItem -Path $src -Recurse -File | Where-Object { $_.Extension -ne '.png' } | ForEach-Object {
+    $rel = $_.FullName.Substring($src.Length + 1) -replace '\\', '/'
+    $dest = "/usr/local/emhttp/plugins/physical.media/$rel"
+    $mode = if ($rel -like 'scripts/*' -or $rel -like 'event/*') { '0775' } else { '0644' }
+    $content = Get-Content -Raw -Path $_.FullName
+    $content = $content -replace "`r`n", "`n"
+    [void]$sb.AppendLine("<FILE Name=`"$dest`" Mode=`"$mode`">")
+    [void]$sb.AppendLine('<INLINE>')
+    [void]$sb.AppendLine((XmlEscape $content))
+    [void]$sb.AppendLine('</INLINE>')
+    [void]$sb.AppendLine('</FILE>')
+    [void]$sb.AppendLine('')
+}
+
+# Post-install: copy default config if absent, write the icon PNG, then start (no-op unless enabled).
+$iconB64  = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($pngFile.FullName)) -replace '(.{76})', "`$1`n"
+[void]$sb.AppendLine('<FILE Run="/bin/bash" Method="post-install">')
+[void]$sb.AppendLine('<INLINE>')
+[void]$sb.AppendLine('mkdir -p /boot/config/plugins/physical.media/devices /var/state/physical.media /usr/local/emhttp/plugins/physical.media/images')
+[void]$sb.AppendLine((XmlEscape "base64 -d > /usr/local/emhttp/plugins/physical.media/images/$($pngFile.Name) <<'PMICON_EOF'"))
+[void]$sb.AppendLine($iconB64)
+[void]$sb.AppendLine('PMICON_EOF')
+$iconCheck = 'ls -l /usr/local/emhttp/plugins/physical.media/images/ && head -c 8 /usr/local/emhttp/plugins/physical.media/images/' + $pngFile.Name + ' | od -An -tx1'
+[void]$sb.AppendLine((XmlEscape $iconCheck))
+[void]$sb.AppendLine('if [ ! -f /boot/config/plugins/physical.media/physical.media.cfg ]; then')
+[void]$sb.AppendLine('cp /usr/local/emhttp/plugins/physical.media/default.cfg /boot/config/plugins/physical.media/physical.media.cfg')
+[void]$sb.AppendLine('fi')
+[void]$sb.AppendLine('/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia start')
+[void]$sb.AppendLine('echo ""')
+[void]$sb.AppendLine('echo "Physical Media installed. Click the plugin icon on the Plugins page to enable it."')
+[void]$sb.AppendLine('</INLINE>')
+[void]$sb.AppendLine('</FILE>')
+[void]$sb.AppendLine('')
+
+# Remove: clean everything up.
+[void]$sb.AppendLine('<FILE Run="/bin/bash" Method="remove">')
+[void]$sb.AppendLine('<INLINE>')
+[void]$sb.AppendLine('/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia stop 2&gt;/dev/null')
+[void]$sb.AppendLine('rm -f /etc/udev/rules.d/99-physical-media.rules')
+[void]$sb.AppendLine('udevadm control --reload 2&gt;/dev/null')
+[void]$sb.AppendLine('rm -rf /usr/local/emhttp/plugins/physical.media /var/state/physical.media')
+[void]$sb.AppendLine('echo "Physical Media has been uninstalled. Settings kept in /boot/config/plugins/physical.media."')
+[void]$sb.AppendLine('</INLINE>')
+[void]$sb.AppendLine('</FILE>')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('</PLUGIN>')
+
+[System.IO.File]::WriteAllText($out, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "Built: $out"

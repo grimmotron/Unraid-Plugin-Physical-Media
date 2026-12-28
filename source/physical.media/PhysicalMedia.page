@@ -1,0 +1,147 @@
+Menu="Main:5"
+Type="xmenu"
+Title="Physical Media"
+Icon="fa-dot-circle-o"
+---
+<?php
+/* Physical Media - single page: enable toggle, settings, rename, unit actions.
+   Only reachable by clicking the plugin icon on the Plugins page (xmenu). */
+
+$pm_plugin = "physical.media";
+$pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";
+$pm_cfg = parse_ini_file("/boot/config/plugins/{$pm_plugin}/{$pm_plugin}.cfg") ?: [];
+$pm_enabled  = ($pm_cfg['ENABLED']   ?? 'no')  == 'yes';
+$pm_automount = ($pm_cfg['AUTOMOUNT'] ?? 'yes') == 'yes';
+$pm_share    = ($pm_cfg['SHARE']     ?? 'yes') == 'yes';
+
+/* Device list. */
+$pm_rows = [];
+exec("{$pm_dir}/scripts/pm_scan.sh list 2>/dev/null", $pm_lines);
+foreach ($pm_lines as $pm_line) {
+	$f = explode('|', $pm_line);
+	if (count($f) >= 7) {
+		$pm_rows[] = [
+			'dev' => $f[0], 'type' => $f[1], 'name' => $f[2],
+			'media' => $f[3], 'fs' => $f[4], 'mp' => $f[5], 'mounted' => $f[6],
+		];
+	}
+}
+
+function pm_button($action, $dev, $label, $color) {
+	return "<button type='button' class='nbtn' style='background-color:{$color}' onclick=\"pm_action('{$action}','{$dev}')\">{$label}</button>";
+}
+?>
+
+<link rel='stylesheet' href="<?autov('/plugins/'.$pm_plugin.'/include/physicalmedia.css')?>">
+
+<script>
+function pm_post(args, delay) {
+	args['#file'] = '/boot/config/plugins/physical.media/physical.media.cfg';
+	args['#command'] = '/usr/local/emhttp/plugins/physical.media/scripts/pm_apply.sh';
+	$.post('/update.php', args, function() { setTimeout(function(){ location.reload(); }, delay || 500); });
+}
+function pm_action(action, dev) { pm_post({'#arg[1]': action, '#arg[2]': dev}); }
+function pm_rename(dev) {
+	var el = document.getElementById('name_' + dev);
+	pm_post({'#arg[1]': 'rename', '#arg[2]': dev, '#arg[3]': el ? el.value : ''});
+}
+function pm_reset(dev) { pm_post({'#arg[1]': 'rename', '#arg[2]': dev, '#arg[3]': ''}); }
+function pm_toggle() {
+	var on = document.getElementById('pm_switch').checked;
+	pm_post({'#arg[1]': 'apply', 'ENABLED': on ? 'yes' : 'no',
+		'AUTOMOUNT': '<?= $pm_automount ? 'yes' : 'no' ?>',
+		'SHARE': '<?= $pm_share ? 'yes' : 'no' ?>'}, 600);
+}
+</script>
+
+<p markdown="1">
+Turn this switch <b>on</b> to enable detection and sharing of optical and floppy drives. <b>When off, the plugin does nothing.</b>
+:
+<label class="switch-button">
+	<input type="checkbox" id="pm_switch" <?= $pm_enabled ? 'checked' : '' ?> onchange="pm_toggle()">
+	<span class="toggle-slider"></span>
+</label>
+</p>
+
+<? if (! $pm_enabled) : ?>
+<p class='text-align'><i>Physical Media is currently disabled. Nothing will be detected or shared.</i></p>
+<? else : ?>
+
+<form markdown="1" method="POST" action="/update.php" target="progressFrame">
+<input type="hidden" name="#file" value="<?=$pm_plugin?>/<?=$pm_plugin?>.cfg">
+<input type="hidden" name="#command" value="<?=$pm_dir?>/scripts/pm_apply.sh">
+<input type="hidden" name="#arg[1]" value="apply">
+<input type="hidden" name="ENABLED" value="yes">
+
+Automount media when inserted:
+:
+<select name="AUTOMOUNT" style="width:120px">
+	<option value="no"  <?= $pm_automount ? '' : 'selected' ?>>No</option>
+	<option value="yes" <?= $pm_automount ? 'selected' : '' ?>>Yes</option>
+</select>
+<blockquote class="inline_help">Mount discs/floppies automatically when a change is detected.</blockquote>
+
+Share units over SMB:
+:
+<select name="SHARE" style="width:120px">
+	<option value="no"  <?= $pm_share ? '' : 'selected' ?>>No</option>
+	<option value="yes" <?= $pm_share ? 'selected' : '' ?>>Yes</option>
+</select>
+<blockquote class="inline_help">Uses the Unassigned Devices mechanism to expose each unit as a network share.</blockquote>
+
+<input type="submit" value="_(Apply)_"><input type="button" value="_(Done)_" onclick="done()">
+</form>
+
+<table class='u-table' style='width:auto;max-width:100%'>
+	<tr>
+		<th>Unit</th><th>Device</th><th>Type</th><th>Media</th><th>File system</th><th>Mount point</th><th>Actions</th>
+	</tr>
+	<? if (empty($pm_rows)) : ?>
+	<tr><td colspan='7' class='text-align'>No optical or floppy drives detected. Use <i>Scan / Rescan</i> below.</td></tr>
+	<? else : ?>
+	<? foreach ($pm_rows as $r) : ?>
+	<tr>
+		<td><?=htmlspecialchars($r['name'])?></td>
+		<td>/dev/<?=$r['dev']?></td>
+		<td><?=ucfirst($r['type'])?></td>
+		<td><?=$r['media'] == 'yes' ? 'Present' : 'No media'?></td>
+		<td><?=($r['fs'] ?: '-')?></td>
+		<td><?=($r['mounted'] == 'yes' ? htmlspecialchars($r['mp']) : '-')?></td>
+		<td>
+			<? if ($r['mounted'] == 'yes') : ?>
+			<?=pm_button('umount', $r['dev'], 'Unmount', '#606a74')?>
+			<? else : ?>
+			<?=pm_button('mount', $r['dev'], 'Mount', '#4a90d9')?>
+			<? endif ?>
+			<? if ($r['type'] == 'optical') : ?>
+			<?=pm_button('eject', $r['dev'], 'Eject', '#c0c0c0; color:#000')?>
+			<? endif ?>
+		</td>
+	</tr>
+	<? endforeach ?>
+	<? endif ?>
+	<tr>
+		<td colspan='7'>
+			<button type='button' class='nbtn' onclick="pm_action('scan','')">Scan / Rescan</button>
+		</td>
+	</tr>
+</table>
+
+<? if (! empty($pm_rows)) : ?>
+<table class='u-table' style='width:auto;max-width:100%'>
+	<tr><th>Device</th><th>Current name</th><th>Rename</th><th></th></tr>
+	<? foreach ($pm_rows as $r) : ?>
+	<tr>
+		<td>/dev/<?=$r['dev']?></td>
+		<td><?=htmlspecialchars($r['name'])?></td>
+		<td><input type='text' id='name_<?=$r['dev']?>' value='<?=htmlspecialchars($r['name'])?>' style='width:280px'></td>
+		<td>
+			<button type='button' class='nbtn' onclick="pm_rename('<?=$r['dev']?>')">Rename</button>
+			<button type='button' class='nbtn' onclick="pm_reset('<?=$r['dev']?>')">Reset name</button>
+		</td>
+	</tr>
+	<? endforeach ?>
+</table>
+<? endif ?>
+
+<? endif ?>

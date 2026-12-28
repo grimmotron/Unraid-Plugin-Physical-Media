@@ -1,3 +1,0 @@
-#!/bin/bash
-# Physical Media - emhttp event: services stopping (reboot/shutdown/array stop).
-/usr/local/emhttp/plugins/physical.media/scripts/rc.physicalmedia stop

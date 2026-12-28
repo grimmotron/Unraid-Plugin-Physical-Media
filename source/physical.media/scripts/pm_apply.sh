@@ -1,0 +1,77 @@
+#!/bin/bash
+# Physical Media - WebUI action handler (called via update.php #command).
+# Usage:
+#   pm_apply.sh apply                        (config saved by update.php; sync state)
+#   pm_apply.sh scan
+#   pm_apply.sh mount <dev>
+#   pm_apply.sh umount <dev>
+#   pm_apply.sh eject <dev>
+#   pm_apply.sh rename <dev> <new name>      (empty new name = reset)
+source "$(dirname "$0")/pm_common.sh"
+
+ACTION="$1"
+DEV="$2"
+NEW="$3"
+
+rename_unit() {
+	dev="$1"
+	old_mp=$(mount_point "$dev")
+	# Move any current mounts to the new mount point.
+	mounted=""; subdirs=""
+	for m in $(unit_mounts "$old_mp"); do
+		mounted="yes"
+		rel=${m#"$old_mp"}
+		subdirs="$subdirs $rel"
+		umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null
+	done
+	remove_share "$old_mp"
+	[ -d "$old_mp" ] && rmdir "$old_mp" 2>/dev/null
+	if enabled; then
+		if [ -n "$mounted" ]; then
+			"$(dirname "$0")/pm_mount.sh" "$dev"
+		else
+			new_mp=$(mount_point "$dev")
+			mkdir -p "$new_mp"
+			if ! media_present "$dev"; then
+				set_placeholder "$new_mp" "$PLACEHOLDER_NONE"
+			fi
+			ensure_share "$dev" "$new_mp"
+		fi
+	fi
+}
+
+case "$ACTION" in
+	apply)
+		if ! is_pm_dev "$DEV"; then
+			# Global settings applied.
+			if enabled; then
+				"$(dirname "$0")/rc.physicalmedia" start
+			else
+				"$(dirname "$0")/rc.physicalmedia" stop
+			fi
+		fi
+		;;
+	scan)
+		"$(dirname "$0")/rc.physicalmedia" restart
+		;;
+	mount)
+		is_pm_dev "$DEV" && "$(dirname "$0")/pm_mount.sh" "$DEV"
+		;;
+	umount)
+		is_pm_dev "$DEV" && "$(dirname "$0")/pm_unmount.sh" "$DEV"
+		;;
+	eject)
+		is_pm_dev "$DEV" && "$(dirname "$0")/pm_eject.sh" "$DEV"
+		;;
+	rename)
+		is_pm_dev "$DEV" || exit 1
+		san=$(echo "$NEW" | tr -dc 'A-Za-z0-9._ -' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+		set_custom_name "$DEV" "$san"
+		rename_unit "$DEV"
+		plog "Unit '$DEV' renamed to '$(unit_name "$DEV")'."
+		;;
+	*)
+		echo "usage: pm_apply.sh apply|scan|mount|umount|eject|rename [dev] [name]"
+		exit 1
+		;;
+esac

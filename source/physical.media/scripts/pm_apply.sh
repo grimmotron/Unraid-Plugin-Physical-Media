@@ -25,7 +25,12 @@ rename_unit() {
 		umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null
 	done
 	remove_share "$old_mp"
-	[ -d "$old_mp" ] && rmdir "$old_mp" 2>/dev/null
+	# Remove the folder too: placeholder files make a plain rmdir fail, which
+	# is what left the old share folders (and their shares) behind forever.
+	if [ -d "$old_mp" ] && [ -z "$(unit_mounts "$old_mp")" ]; then
+		rm -f "$old_mp/$PLACEHOLDER_NONE" "$old_mp/$PLACEHOLDER_EMPTY" 2>/dev/null
+		rmdir "$old_mp" 2>/dev/null
+	fi
 	if enabled; then
 		if [ -n "$mounted" ]; then
 			"$(dirname "$0")/pm_mount.sh" "$dev"
@@ -43,6 +48,7 @@ rename_unit() {
 case "$ACTION" in
 	apply)
 		plog "apply: ENABLED=$(get_cfg ENABLED) AUTOMOUNT=$(get_cfg AUTOMOUNT) SHARE=$(get_cfg SHARE)"
+		cleanup_stale_shares
 		if ! is_pm_dev "$DEV"; then
 			# Global settings applied.
 			if enabled; then
@@ -72,6 +78,7 @@ case "$ACTION" in
 		old_mp=$(mount_point "$DEV")
 		set_custom_name "$DEV" "$san"
 		rename_unit "$DEV" "$old_mp"
+		cleanup_stale_shares
 		plog "Unit '$DEV' renamed to '$(unit_name "$DEV")'."
 		;;
 	*)

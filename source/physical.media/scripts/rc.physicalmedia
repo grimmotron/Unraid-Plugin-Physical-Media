@@ -27,6 +27,8 @@ remove_rules() {
 do_start() {
 	mkdir -p "$STATE_DIR"
 	install_rules
+	# Drop shares from old names whose folders are gone (rename residue).
+	cleanup_stale_shares
 	# Make every known unit visible (share + placeholder) and mount media if set to automount.
 	for dev in $(list_pm_devs); do
 		mp=$(mount_point "$dev")

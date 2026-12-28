@@ -292,7 +292,12 @@ rename_unit() {
 		umount "$m" 2&gt;/dev/null || umount -l "$m" 2&gt;/dev/null
 	done
 	remove_share "$old_mp"
-	[ -d "$old_mp" ] &amp;&amp; rmdir "$old_mp" 2&gt;/dev/null
+	# Remove the folder too: placeholder files make a plain rmdir fail, which
+	# is what left the old share folders (and their shares) behind forever.
+	if [ -d "$old_mp" ] &amp;&amp; [ -z "$(unit_mounts "$old_mp")" ]; then
+		rm -f "$old_mp/$PLACEHOLDER_NONE" "$old_mp/$PLACEHOLDER_EMPTY" 2&gt;/dev/null
+		rmdir "$old_mp" 2&gt;/dev/null
+	fi
 	if enabled; then
 		if [ -n "$mounted" ]; then
 			"$(dirname "$0")/pm_mount.sh" "$dev"
@@ -310,6 +315,7 @@ rename_unit() {
 case "$ACTION" in
 	apply)
 		plog "apply: ENABLED=$(get_cfg ENABLED) AUTOMOUNT=$(get_cfg AUTOMOUNT) SHARE=$(get_cfg SHARE)"
+		cleanup_stale_shares
 		if ! is_pm_dev "$DEV"; then
 			# Global settings applied.
 			if enabled; then
@@ -339,6 +345,7 @@ case "$ACTION" in
 		old_mp=$(mount_point "$DEV")
 		set_custom_name "$DEV" "$san"
 		rename_unit "$DEV" "$old_mp"
+		cleanup_stale_shares
 		plog "Unit '$DEV' renamed to '$(unit_name "$DEV")'."
 		;;
 	*)
@@ -548,6 +555,57 @@ ensure_share() {
 
 remove_share() {
 	smb_rm "$1"
+}
+
+# Purge leftover SMB shares that point at /mnt/disks folders which no longer
+# exist (old names left behind by renames), in both the current share store
+# (/etc/samba/unassigned-shares/*.conf) and the legacy smb-extra.conf.
+cleanup_stale_shares() {
+	local f p
+	for f in /etc/samba/unassigned-shares/*.conf; do
+		[ -f "$f" ] || continue
+		p=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1)
+		case "$p" in /mnt/disks/*) ;; *) continue ;; esac
+		[ -d "$p" ] &amp;&amp; continue
+		smb_rm "$p"
+		plog "Removed stale SMB share '$p'."
+	done
+	if [ -f /boot/config/smb-extra.conf ]; then
+		php -r '
+			$f = "/boot/config/smb-extra.conf";
+			$s = file_get_contents($f);
+			if ($s === false) exit;
+			$n = 0;
+			$out = preg_replace_callback("/^\[[^\]]+\][^\[]*/ms", function($m) use (&amp;$n) {
+				if (preg_match("/path\s*=\s*(\/mnt\/disks\/\S+)/i", $m[0], $p) &amp;&amp; !is_dir($p[1])) { $n++; return ""; }
+				return $m[0];
+			}, $s);
+			if ($n &gt; 0) { file_put_contents($f, $out); exec("/etc/rc.d/rc.samba restart"); }
+		' 2&gt;/dev/null
+	fi
+	# Also reclaim old unit folders that contain nothing but our placeholder
+	# files: rmdir used to fail on those, so the folder and its share lingered.
+	local d f cur keep
+	for d in /mnt/disks/*/; do
+		d=${d%/}
+		grep -q " ${d} " /proc/mounts 2&gt;/dev/null &amp;&amp; continue
+		keep=""
+		for cur in $(list_pm_devs); do
+			[ "$d" = "$(mount_point "$cur")" ] &amp;&amp; keep="yes"
+		done
+		[ -n "$keep" ] &amp;&amp; continue
+		for f in "$d"/*; do
+			[ -e "$f" ] || continue
+			case "$f" in
+				*/"$PLACEHOLDER_NONE"|*/"$PLACEHOLDER_EMPTY") ;;
+				*) keep="yes" ;;
+			esac
+		done
+		[ -n "$keep" ] &amp;&amp; continue
+		smb_rm "$d"
+		rm -rf "$d" 2&gt;/dev/null
+		plog "Removed stale unit folder '$d'."
+	done
 }
 
 unmount_all_dev() {
@@ -853,6 +911,8 @@ remove_rules() {
 do_start() {
 	mkdir -p "$STATE_DIR"
 	install_rules
+	# Drop shares from old names whose folders are gone (rename residue).
+	cleanup_stale_shares
 	# Make every known unit visible (share + placeholder) and mount media if set to automount.
 	for dev in $(list_pm_devs); do
 		mp=$(mount_point "$dev")

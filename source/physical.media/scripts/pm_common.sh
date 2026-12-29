@@ -117,10 +117,12 @@ safe_name() {
 	echo "$n"
 }
 
+# /proc/mounts escapes spaces as \040, so unit names containing spaces must be
+# unescaped before they can be compared against mount points.
 mount_point() {
 	local mp
 	mp="${MNT_ROOT}/$(safe_name "$(unit_name "$1")")"
-	if grep -q " ${mp} " /proc/mounts 2>/dev/null && ! grep -q "^/dev/$1 ${mp} " /proc/mounts 2>/dev/null; then
+	if awk -v m="$mp" -v d="/dev/$1" '{p=$2; gsub(/\\040/, " ", p)} p == m && $1 != d {f=1} END{exit !f}' /proc/mounts 2>/dev/null; then
 		mp="${mp} ($1)"
 	fi
 	echo "$mp"
@@ -137,9 +139,10 @@ device_mounts() {
 }
 
 # Mountpoints under a unit's root directory (our whole-device mounts).
+# Prints real (unescaped) paths so callers can pass them to umount/find.
 unit_mounts() {
 	local mp="$1"
-	awk -v m="$mp" 'index($2, m) == 1 {print $2}' /proc/mounts
+	awk -v m="$mp" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print p}' /proc/mounts
 }
 
 clear_placeholders() {
@@ -182,7 +185,7 @@ ensure_share() {
 		return 0
 	fi
 	mkdir -p "$mp"
-	opts=$(awk -v m="$mp" 'index($2, m) == 1 {print $4; exit}' /proc/mounts)
+	opts=$(awk -v m="$mp" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print $4; exit}' /proc/mounts)
 	case "$opts" in
 		*ro*) rw="0" ;;
 		"") rw="1" ;;
@@ -227,7 +230,7 @@ cleanup_stale_shares() {
 	local d f cur keep
 	for d in /mnt/disks/*/; do
 		d=${d%/}
-		grep -q " ${d} " /proc/mounts 2>/dev/null && continue
+		awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} p == m {f=1} END{exit !f}' /proc/mounts 2>/dev/null && continue
 		keep=""
 		for cur in $(list_pm_devs); do
 			[ "$d" = "$(mount_point "$cur")" ] && keep="yes"

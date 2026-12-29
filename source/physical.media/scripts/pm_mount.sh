@@ -9,6 +9,14 @@ is_pm_dev "$DEV" || { echo "Error: '$DEV' is not a physical media device." ; exi
 
 MP=$(mount_point "$DEV")
 
+# Legacy layout: a disc mounted straight at the share root (from before the
+# volume-folder change, or by an older build). Take it down so the mount below
+# recreates it inside a volume-named folder.
+if awk -v m="$MP" '{p=$2; gsub(/\\040/, " ", p)} p == m {f=1} END{exit !f}' /proc/mounts 2>/dev/null; then
+	plog "Legacy root mount of '/dev/$DEV' at '$MP' - remounting into a volume folder."
+	umount "$MP" 2>/dev/null || umount -l "$MP" 2>/dev/null
+fi
+
 # Already mounted? Nothing to do.
 if [ -n "$(unit_mounts "$MP")" ]; then
 	echo "'$DEV' is already mounted at '$MP'."

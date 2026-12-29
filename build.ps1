@@ -5,7 +5,32 @@ $root = if ($PSScriptRoot) { $PSScriptRoot } else { 'U:\Dev\Unraid-Plugin-Physic
 $src  = Join-Path $root 'source\physical.media'
 $out  = Join-Path $root 'physical.media.plg'
 
-$version = Get-Date -Format 'yyyy.MM.dd'
+# Version: yyyy.MM.dd.NNNN. The 4-digit suffix counts builds per day so
+# Unraid's update check always sees a newer version string (re-using the same
+# date-only string made it believe no update was available). The last issued
+# number is recorded in build_version.txt - commit it together with the .plg
+# so the sequence stays intact across clones. As a safety net we also read the
+# .plg already published on GitHub and never reuse a number that is out there.
+$today       = Get-Date -Format 'yyyy.MM.dd'
+$counterFile = Join-Path $root 'build_version.txt'
+$buildNum    = 0
+if (Test-Path $counterFile) {
+    $last = (Get-Content -Raw -Path $counterFile).Trim()
+    if ($last -match '^(\d{4}\.\d{2}\.\d{2})\.(\d{4})$' -and $Matches[1] -eq $today) {
+        $buildNum = [int]$Matches[2] + 1
+    }
+}
+try {
+    $rawUrl    = 'https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main/physical.media.plg'
+    $remoteTxt = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri $rawUrl).Content
+    if ($remoteTxt -match '<!ENTITY\s+version\s+"(\d{4}\.\d{2}\.\d{2})\.(\d{4})"') {
+        if ($Matches[1] -eq $today -and [int]$Matches[2] -ge $buildNum) {
+            $buildNum = [int]$Matches[2] + 1
+        }
+    }
+} catch { }
+$version = '{0}.{1:d4}' -f $today, $buildNum
+Set-Content -Path $counterFile -Value $version -Encoding ascii
 
 # Icon: whatever PNG sits in images/ (only the file name goes in the .plg).
 $pngFile = Get-ChildItem -Path (Join-Path $src 'images') -Filter '*.png' | Select-Object -First 1

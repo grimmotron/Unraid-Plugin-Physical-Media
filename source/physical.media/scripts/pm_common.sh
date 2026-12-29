@@ -53,23 +53,27 @@ unit_type() {
 	esac
 }
 
-# Default unit name: "<Type> - <Vendor> <Model>", or "<Type> <N>" when
-# the device exposes no vendor/model information.
+# Default unit name: "<Type>-Drive_<Vendor>-<Model>", or "<Type>-Drive_<N>"
+# when the device exposes no vendor/model information. Spaces are replaced
+# with dashes (underscore between the type and the rest) so unit names, and
+# therefore share names and mount paths, never contain spaces: /proc/mounts
+# escapes spaces as \040 and SMB paths stay much easier to handle without.
+# Example: "Optical-Drive_hp-DVDROM-DH20N".
 default_name() {
 	local dev="$1" base v m prefix idx=0 pos=0 d
 	case "$(unit_type "$dev")" in
-		optical) base="Optical Drive" ;;
-		*) base="Floppy Drive" ;;
+		optical) base="Optical-Drive" ;;
+		*) base="Floppy-Drive" ;;
 	esac
 	v=$(sys_attr "$dev" vendor)
 	m=$(sys_attr "$dev" model)
-	v=$(echo "$v" | tr -dc 'A-Za-z0-9._ -' | sed 's/[[:space:]]*$//')
-	m=$(echo "$m" | tr -dc 'A-Za-z0-9._ -' | sed 's/[[:space:]]*$//')
+	v=$(echo "$v" | tr -dc 'A-Za-z0-9._ -' | tr ' ' '-' | sed 's/[[:space:]]*$//')
+	m=$(echo "$m" | tr -dc 'A-Za-z0-9._ -' | tr ' ' '-' | sed 's/[[:space:]]*$//')
 	if [ -n "$m" ]; then
 		if [ -n "$v" ]; then
-			echo "$base - $v $m"
+			echo "${base}_${v}-${m}"
 		else
-			echo "$base - $m"
+			echo "${base}_${m}"
 		fi
 		return
 	fi
@@ -79,7 +83,7 @@ default_name() {
 		[ "$d" = "$dev" ] && idx=$pos
 	done
 	[ "$idx" -gt 0 ] || idx=1
-	echo "$base $idx"
+	echo "${base}_${idx}"
 }
 
 custom_name() {
@@ -225,25 +229,36 @@ cleanup_stale_shares() {
 			if ($n > 0) { file_put_contents($f, $out); exec("/etc/rc.d/rc.samba restart"); }
 		' 2>/dev/null
 	fi
-	# Also reclaim old unit folders that contain nothing but our placeholder
-	# files: rmdir used to fail on those, so the folder and its share lingered.
-	local d f cur keep
+	# Reclaim unit folders that no longer belong to any current unit: rename
+	# residue, folders left behind by a name change (e.g. the old spaced stock
+	# name), placeholder-only leftovers. Anything still mounted under such a
+	# folder is unmounted first, then the folder and its share are removed.
+	local d f cur keep root_mounted stale
 	for d in /mnt/disks/*/; do
 		d=${d%/}
-		awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} p == m {f=1} END{exit !f}' /proc/mounts 2>/dev/null && continue
 		keep=""
 		for cur in $(list_pm_devs); do
 			[ "$d" = "$(mount_point "$cur")" ] && keep="yes"
 		done
 		[ -n "$keep" ] && continue
-		for f in "$d"/*; do
-			[ -e "$f" ] || continue
-			case "$f" in
-				*/"$PLACEHOLDER_NONE"|*/"$PLACEHOLDER_EMPTY") ;;
-				*) keep="yes" ;;
-			esac
-		done
-		[ -n "$keep" ] && continue
+		root_mounted="no"
+		awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} p == m {f=1} END{exit !f}' /proc/mounts 2>/dev/null && root_mounted="yes"
+		stale="yes"
+		if [ "$root_mounted" = "no" ]; then
+			# A folder holding anything besides our placeholders and mounts
+			# belongs to the user and is kept.
+			for f in "$d"/*; do
+				[ -e "$f" ] || continue
+				case "$f" in
+					*/"$PLACEHOLDER_NONE"|*/"$PLACEHOLDER_EMPTY") ;;
+					*) awk -v p="$f" '{q=$2; gsub(/\\040/, " ", q)} q == p {f2=1} END{exit !f2}' /proc/mounts 2>/dev/null || stale="" ;;
+				esac
+			done
+		fi
+		[ -n "$stale" ] || continue
+		while read -r m; do
+			umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null
+		done < <(unit_mounts "$d")
 		smb_rm "$d"
 		rm -rf "$d" 2>/dev/null
 		plog "Removed stale unit folder '$d'."

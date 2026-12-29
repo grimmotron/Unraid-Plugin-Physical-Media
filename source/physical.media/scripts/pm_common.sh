@@ -229,33 +229,28 @@ cleanup_stale_shares() {
 			if ($n > 0) { file_put_contents($f, $out); exec("/etc/rc.d/rc.samba restart"); }
 		' 2>/dev/null
 	fi
-	# Reclaim unit folders that no longer belong to any current unit: rename
-	# residue, folders left behind by a name change (e.g. the old spaced stock
-	# name), placeholder-only leftovers. Anything still mounted under such a
-	# folder is unmounted first, then the folder and its share are removed.
-	local d f cur keep root_mounted stale
+	# Reclaim Physical Media unit folders that no longer belong to any current
+	# unit: rename residue, folders left behind by a name change (e.g. the old
+	# spaced stock name), placeholder-only leftovers. A folder counts as ours
+	# only if it is a current unit root, holds one of our device mounts, or
+	# holds one of our placeholder files - Unassigned Devices keeps its own
+	# disks in the same /mnt/disks tree and those must never be touched.
+	local d m cur ours
 	for d in /mnt/disks/*/; do
 		d=${d%/}
-		keep=""
+		ours=""
 		for cur in $(list_pm_devs); do
-			[ "$d" = "$(mount_point "$cur")" ] && keep="yes"
-		done
-		[ -n "$keep" ] && continue
-		root_mounted="no"
-		awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} p == m {f=1} END{exit !f}' /proc/mounts 2>/dev/null && root_mounted="yes"
-		stale="yes"
-		if [ "$root_mounted" = "no" ]; then
-			# A folder holding anything besides our placeholders and mounts
-			# belongs to the user and is kept.
-			for f in "$d"/*; do
-				[ -e "$f" ] || continue
-				case "$f" in
-					*/"$PLACEHOLDER_NONE"|*/"$PLACEHOLDER_EMPTY") ;;
-					*) awk -v p="$f" '{q=$2; gsub(/\\040/, " ", q)} q == p {f2=1} END{exit !f2}' /proc/mounts 2>/dev/null || stale="" ;;
-				esac
+			[ "$d" = "$(mount_point "$cur")" ] && { ours="keep"; break; }
+			for m in $(device_mounts "$cur"); do
+				if [ "$m" = "$d" ] || [ "${m#"$d"/}" != "$m" ]; then ours="yes"; break; fi
 			done
+			[ -n "$ours" ] && break
+		done
+		if [ -z "$ours" ]; then
+			[ -e "$d/$PLACEHOLDER_NONE" ] || [ -e "$d/$PLACEHOLDER_EMPTY" ] && ours="yes"
 		fi
-		[ -n "$stale" ] || continue
+		[ -n "$ours" ] || continue
+		[ "$ours" = "keep" ] && continue
 		while read -r m; do
 			umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null
 		done < <(unit_mounts "$d")

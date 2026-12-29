@@ -1,7 +1,7 @@
 # Builds physical.media.plg from the source/ tree.
 # Usage: pwsh -File build.ps1
 $ErrorActionPreference = 'Stop'
-$root = if ($PSScriptRoot) { $PSScriptRoot } else { 'C:\Users\theto\Desktop\Unraid-Plugin-Physical-Media' }
+$root = if ($PSScriptRoot) { $PSScriptRoot } else { 'U:\Dev\Unraid-Plugin-Physical-Media\Unraid-Plugin-Physical-Media' }
 $src  = Join-Path $root 'source\physical.media'
 $out  = Join-Path $root 'physical.media.plg'
 
@@ -33,6 +33,7 @@ $sb = [System.Text.StringBuilder]::new()
 [void]$sb.AppendLine('###&name;')
 [void]$sb.AppendLine('###&version;')
 [void]$sb.AppendLine('- Initial release: optical and floppy drive detection, mounting, SMB sharing (via Unassigned Devices), Main-page section, enable toggle (default OFF).')
+[void]$sb.AppendLine('- Icon fix: the icon is now delivered by the install script (the old post-install block was silently skipped by Unraid) and restored from a flash cache at every boot.')
 [void]$sb.AppendLine('</CHANGES>')
 [void]$sb.AppendLine('')
 
@@ -47,7 +48,7 @@ $sb = [System.Text.StringBuilder]::new()
 [void]$sb.AppendLine('</FILE>')
 [void]$sb.AppendLine('')
 
-# Install every source file as an inline FILE entry (PNGs handled separately in post-install).
+# Install every source file as an inline FILE entry (the icon PNG is handled below).
 Get-ChildItem -Path $src -Recurse -File | Where-Object { $_.Extension -ne '.png' } | ForEach-Object {
     $rel = $_.FullName.Substring($src.Length + 1) -replace '\\', '/'
     $dest = "/usr/local/emhttp/plugins/physical.media/$rel"
@@ -62,16 +63,22 @@ Get-ChildItem -Path $src -Recurse -File | Where-Object { $_.Extension -ne '.png'
     [void]$sb.AppendLine('')
 }
 
-# Post-install: copy default config if absent, write the icon PNG, then start (no-op unless enabled).
+# Install script: plain FILE block (no Method attribute). Unraid's installer
+# only honours the documented Method values (none/install/remove/update) and
+# silently skips anything else - that is why the old Method="post-install"
+# icon step never ran. FILE blocks execute in document order. The icon is
+# decoded from the embedded base64, a copy is cached on flash, and
+# rc.physicalmedia restores it from that cache at every boot.
 $iconB64  = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($pngFile.FullName)) -replace '(.{76})', "`$1`n"
-[void]$sb.AppendLine('<FILE Run="/bin/bash" Method="post-install">')
+[void]$sb.AppendLine('<FILE Run="/bin/bash">')
 [void]$sb.AppendLine('<INLINE>')
-[void]$sb.AppendLine('mkdir -p /boot/config/plugins/physical.media/devices /var/state/physical.media /usr/local/emhttp/plugins/physical.media/images')
+[void]$sb.AppendLine('mkdir -p /boot/config/plugins/physical.media/devices /var/state/physical.media /boot/config/plugins/physical.media/images /usr/local/emhttp/plugins/physical.media/images')
 [void]$sb.AppendLine((XmlEscape "base64 -d > /usr/local/emhttp/plugins/physical.media/images/$($pngFile.Name) <<'PMICON_EOF'"))
 [void]$sb.AppendLine($iconB64)
 [void]$sb.AppendLine('PMICON_EOF')
 $iconCheck = 'ls -l /usr/local/emhttp/plugins/physical.media/images/ && head -c 8 /usr/local/emhttp/plugins/physical.media/images/' + $pngFile.Name + ' | od -An -tx1'
 [void]$sb.AppendLine((XmlEscape $iconCheck))
+[void]$sb.AppendLine('cp -f /usr/local/emhttp/plugins/physical.media/images/' + $pngFile.Name + ' /boot/config/plugins/physical.media/images/')
 [void]$sb.AppendLine('if [ ! -f /boot/config/plugins/physical.media/physical.media.cfg ]; then')
 [void]$sb.AppendLine('cp /usr/local/emhttp/plugins/physical.media/default.cfg /boot/config/plugins/physical.media/physical.media.cfg')
 [void]$sb.AppendLine('fi')

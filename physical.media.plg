@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "physical.media">
 <!ENTITY author    "&lt;b&gt;GRIMMOTRON&lt;/b&gt;">
-<!ENTITY version   "2026.12.28">
+<!ENTITY version   "2026.12.29">
 <!ENTITY launch    "Main/PhysicalMedia">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
@@ -14,6 +14,7 @@
 ###&name;
 ###&version;
 - Initial release: optical and floppy drive detection, mounting, SMB sharing (via Unassigned Devices), Main-page section, enable toggle (default OFF).
+- Icon fix: the icon is now delivered by the install script (the old post-install block was silently skipped by Unraid) and restored from a flash cache at every boot.
 </CHANGES>
 
 <FILE Run="/bin/bash" Method="pre-install">
@@ -908,6 +909,22 @@ remove_rules() {
 	udevadm control --reload 2&gt;/dev/null
 }
 
+# The images folder lives in RAM-backed /usr/local/emhttp and can vanish after
+# a reboot. If the Plugins-page icon is missing or corrupt, restore it from
+# the flash cache the installer keeps.
+ensure_icon() {
+	local d="${PLG_DIR}/images" cached png sig
+	mkdir -p "$d"
+	cached=$(ls "${CFG_DIR}/images" 2&gt;/dev/null | head -n 1)
+	[ -n "$cached" ] || return 0
+	png="${d}/${cached}"
+	if [ -s "$png" ]; then
+		sig=$(head -c 4 "$png" | od -An -tx1 | tr -d ' \n')
+		[ "$sig" = "89504e47" ] &amp;&amp; return 0
+	fi
+	cp -f "${CFG_DIR}/images/${cached}" "$png"
+}
+
 do_start() {
 	mkdir -p "$STATE_DIR"
 	install_rules
@@ -916,6 +933,10 @@ do_start() {
 	# Make every known unit visible (share + placeholder) and mount media if set to automount.
 	for dev in $(list_pm_devs); do
 		mp=$(mount_point "$dev")
+		# With sharing off, drop any share that is still lingering.
+		if [ "$(get_cfg SHARE)" != "yes" ]; then
+			remove_share "$mp"
+		fi
 		if ! media_present "$dev"; then
 			mkdir -p "$mp"
 			set_placeholder "$mp" "$PLACEHOLDER_NONE"
@@ -940,6 +961,9 @@ do_stop() {
 	plog "Plugin stopped."
 }
 
+# Keep the Plugins-page icon in place on every start, even when disabled.
+ensure_icon
+
 case "$1" in
 	start)
 		if enabled; then do_start; fi
@@ -959,9 +983,9 @@ esac
 </INLINE>
 </FILE>
 
-<FILE Run="/bin/bash" Method="post-install">
+<FILE Run="/bin/bash">
 <INLINE>
-mkdir -p /boot/config/plugins/physical.media/devices /var/state/physical.media /usr/local/emhttp/plugins/physical.media/images
+mkdir -p /boot/config/plugins/physical.media/devices /var/state/physical.media /boot/config/plugins/physical.media/images /usr/local/emhttp/plugins/physical.media/images
 base64 -d &gt; /usr/local/emhttp/plugins/physical.media/images/Unraid-Plugin-Physical-Media-icon.png &lt;&lt;'PMICON_EOF'
 iVBORw0KGgoAAAANSUhEUgAABJ4AAASeCAYAAACHE+TqAAAABGdBTUEAALGOfPtRkwAAACBjSFJN
 AACHDwAAjA8AAP1SAACBQAAAfXkAAOmLAAA85QAAGcxzPIV3AAAKL2lDQ1BJQ0MgUHJvZmlsZQAA
@@ -2124,6 +2148,7 @@ eAIAAAAghfAEAAAAQArhCQAAAIAUwhMAAAAAKYQnAAAAAFIITwAAAACkEJ4AAAAASCE8AQAAAJBC
 eAIAAAAghfAEAAAAQArhCQAAAIAU/wbpHUrPUbKZDQAAAABJRU5ErkJggg==
 PMICON_EOF
 ls -l /usr/local/emhttp/plugins/physical.media/images/ &amp;&amp; head -c 8 /usr/local/emhttp/plugins/physical.media/images/Unraid-Plugin-Physical-Media-icon.png | od -An -tx1
+cp -f /usr/local/emhttp/plugins/physical.media/images/Unraid-Plugin-Physical-Media-icon.png /boot/config/plugins/physical.media/images/
 if [ ! -f /boot/config/plugins/physical.media/physical.media.cfg ]; then
 cp /usr/local/emhttp/plugins/physical.media/default.cfg /boot/config/plugins/physical.media/physical.media.cfg
 fi

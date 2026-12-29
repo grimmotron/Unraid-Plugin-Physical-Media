@@ -24,6 +24,22 @@ remove_rules() {
 	udevadm control --reload 2>/dev/null
 }
 
+# The images folder lives in RAM-backed /usr/local/emhttp and can vanish after
+# a reboot. If the Plugins-page icon is missing or corrupt, restore it from
+# the flash cache the installer keeps.
+ensure_icon() {
+	local d="${PLG_DIR}/images" cached png sig
+	mkdir -p "$d"
+	cached=$(ls "${CFG_DIR}/images" 2>/dev/null | head -n 1)
+	[ -n "$cached" ] || return 0
+	png="${d}/${cached}"
+	if [ -s "$png" ]; then
+		sig=$(head -c 4 "$png" | od -An -tx1 | tr -d ' \n')
+		[ "$sig" = "89504e47" ] && return 0
+	fi
+	cp -f "${CFG_DIR}/images/${cached}" "$png"
+}
+
 do_start() {
 	mkdir -p "$STATE_DIR"
 	install_rules
@@ -32,6 +48,10 @@ do_start() {
 	# Make every known unit visible (share + placeholder) and mount media if set to automount.
 	for dev in $(list_pm_devs); do
 		mp=$(mount_point "$dev")
+		# With sharing off, drop any share that is still lingering.
+		if [ "$(get_cfg SHARE)" != "yes" ]; then
+			remove_share "$mp"
+		fi
 		if ! media_present "$dev"; then
 			mkdir -p "$mp"
 			set_placeholder "$mp" "$PLACEHOLDER_NONE"
@@ -55,6 +75,9 @@ do_stop() {
 	done
 	plog "Plugin stopped."
 }
+
+# Keep the Plugins-page icon in place on every start, even when disabled.
+ensure_icon
 
 case "$1" in
 	start)

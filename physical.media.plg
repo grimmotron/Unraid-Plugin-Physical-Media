@@ -66,8 +66,8 @@ foreach ($pm_lines as $pm_line) {
 	}
 }
 
-function pm_button($action, $dev, $label, $color) {
-	return "&lt;button type='button' class='nbtn' style='background-color:{$color}' onclick=\"pm_action('{$action}','{$dev}')\"&gt;{$label}&lt;/button&gt;";
+function pm_button($action, $dev, $label) {
+	return "&lt;button type='button' class='nbtn' onclick=\"pm_action('{$action}','{$dev}')\"&gt;{$label}&lt;/button&gt;";
 }
 ?&gt;
 
@@ -77,7 +77,10 @@ function pm_button($action, $dev, $label, $color) {
 function pm_post(args, delay) {
 	args['#file'] = '/boot/config/plugins/physical.media/physical.media.cfg';
 	args['#command'] = '/usr/local/emhttp/plugins/physical.media/scripts/pm_apply.sh';
-	$.post('/update.php', args, function() { setTimeout(function(){ location.reload(); }, delay || 500); });
+	// Safety net: if the server response ever stalls, reload anyway so the
+	// page never looks dead.
+	var t = setTimeout(function(){ location.reload(); }, 20000);
+	$.post('/update.php', args, function() { clearTimeout(t); setTimeout(function(){ location.reload(); }, delay || 500); });
 }
 function pm_action(action, dev) { pm_post({'#arg[1]': action, '#arg[2]': dev}); }
 function pm_rename(dev) {
@@ -85,16 +88,18 @@ function pm_rename(dev) {
 	pm_post({'#arg[1]': 'rename', '#arg[2]': dev, '#arg[3]': el ? el.value : ''});
 }
 function pm_reset(dev) { pm_post({'#arg[1]': 'rename', '#arg[2]': dev, '#arg[3]': ''}); }
-function pm_toggle() {
-	var on = document.getElementById('pm_switch').checked;
-	pm_post({'#arg[1]': 'apply', 'ENABLED': on ? 'yes' : 'no',
-		'AUTOMOUNT': document.getElementById('pm_automount').value,
-		'SHARE': document.getElementById('pm_share').value}, 600);
+// Read a switch; when it is not rendered (a disabled plugin hides the settings
+// switches), fall back to the stored value so nothing gets clobbered.
+function pm_val(id, dflt) {
+	var el = document.getElementById(id);
+	return el ? (el.checked ? 'yes' : 'no') : dflt;
 }
-function pm_save() {
-	pm_post({'#arg[1]': 'apply', 'ENABLED': 'yes',
-		'AUTOMOUNT': document.getElementById('pm_automount').value,
-		'SHARE': document.getElementById('pm_share').value}, 600);
+// One handler for all three switches: saves every setting and applies it.
+function pm_apply_all() {
+	pm_post({'#arg[1]': 'apply',
+		'ENABLED': pm_val('pm_switch', 'no'),
+		'AUTOMOUNT': pm_val('pm_automount', '&lt;?= $pm_automount ? 'yes' : 'no' ?&gt;'),
+		'SHARE': pm_val('pm_share', '&lt;?= $pm_share ? 'yes' : 'no' ?&gt;')}, 800);
 }
 &lt;/script&gt;
 
@@ -102,7 +107,7 @@ function pm_save() {
 Turn this switch &lt;b&gt;on&lt;/b&gt; to enable detection and sharing of optical and floppy drives. &lt;b&gt;When off, the plugin does nothing.&lt;/b&gt;
 :
 &lt;label class="switch-button"&gt;
-	&lt;input type="checkbox" id="pm_switch" &lt;?= $pm_enabled ? 'checked' : '' ?&gt; onchange="pm_toggle()"&gt;
+	&lt;input type="checkbox" id="pm_switch" &lt;?= $pm_enabled ? 'checked' : '' ?&gt; onchange="pm_apply_all()"&gt;
 	&lt;span class="toggle-slider"&gt;&lt;/span&gt;
 &lt;/label&gt;
 &lt;/form&gt;
@@ -114,24 +119,22 @@ Turn this switch &lt;b&gt;on&lt;/b&gt; to enable detection and sharing of optica
 &lt;form markdown="1"&gt;
 Automount media when inserted:
 :
-&lt;select id="pm_automount" style="width:120px"&gt;
-	&lt;option value="no"  &lt;?= $pm_automount ? '' : 'selected' ?&gt;&gt;No&lt;/option&gt;
-	&lt;option value="yes" &lt;?= $pm_automount ? 'selected' : '' ?&gt;&gt;Yes&lt;/option&gt;
-&lt;/select&gt;
+&lt;label class="switch-button"&gt;
+	&lt;input type="checkbox" id="pm_automount" &lt;?= $pm_automount ? 'checked' : '' ?&gt; onchange="pm_apply_all()"&gt;
+	&lt;span class="toggle-slider"&gt;&lt;/span&gt;
+&lt;/label&gt;
 &lt;blockquote class="inline_help"&gt;Mount discs/floppies automatically when a change is detected.&lt;/blockquote&gt;
 
 Share units over SMB:
 :
-&lt;select id="pm_share" style="width:120px"&gt;
-	&lt;option value="no"  &lt;?= $pm_share ? '' : 'selected' ?&gt;&gt;No&lt;/option&gt;
-	&lt;option value="yes" &lt;?= $pm_share ? 'selected' : '' ?&gt;&gt;Yes&lt;/option&gt;
-&lt;/select&gt;
+&lt;label class="switch-button"&gt;
+	&lt;input type="checkbox" id="pm_share" &lt;?= $pm_share ? 'checked' : '' ?&gt; onchange="pm_apply_all()"&gt;
+	&lt;span class="toggle-slider"&gt;&lt;/span&gt;
+&lt;/label&gt;
 &lt;blockquote class="inline_help"&gt;Uses the Unassigned Devices mechanism to expose each unit as a network share.&lt;/blockquote&gt;
-
-&lt;input type="button" value="_(Apply)_" onclick="pm_save()"&gt;&lt;input type="button" value="_(Done)_" onclick="done()"&gt;
 &lt;/form&gt;
 
-&lt;table class='u-table' style='width:auto;max-width:100%'&gt;
+&lt;table class='u-table pm-grid' style='width:auto;max-width:100%'&gt;
 	&lt;tr&gt;
 		&lt;th&gt;Unit&lt;/th&gt;&lt;th&gt;Device&lt;/th&gt;&lt;th&gt;Type&lt;/th&gt;&lt;th&gt;Media&lt;/th&gt;&lt;th&gt;File system&lt;/th&gt;&lt;th&gt;Mount point&lt;/th&gt;&lt;th&gt;Actions&lt;/th&gt;
 	&lt;/tr&gt;
@@ -148,12 +151,12 @@ Share units over SMB:
 		&lt;td&gt;&lt;?=($r['mounted'] == 'yes' ? htmlspecialchars($r['mp']) : '-')?&gt;&lt;/td&gt;
 		&lt;td&gt;
 			&lt;? if ($r['mounted'] == 'yes') : ?&gt;
-			&lt;?=pm_button('umount', $r['dev'], 'Unmount', '#606a74')?&gt;
+			&lt;?=pm_button('umount', $r['dev'], 'Unmount')?&gt;
 			&lt;? else : ?&gt;
-			&lt;?=pm_button('mount', $r['dev'], 'Mount', '#4a90d9')?&gt;
+			&lt;?=pm_button('mount', $r['dev'], 'Mount')?&gt;
 			&lt;? endif ?&gt;
 			&lt;? if ($r['type'] == 'optical') : ?&gt;
-			&lt;?=pm_button('eject', $r['dev'], 'Eject', '#c0c0c0; color:#000')?&gt;
+			&lt;?=pm_button('eject', $r['dev'], 'Eject')?&gt;
 			&lt;? endif ?&gt;
 		&lt;/td&gt;
 	&lt;/tr&gt;
@@ -167,7 +170,7 @@ Share units over SMB:
 &lt;/table&gt;
 
 &lt;? if (! empty($pm_rows)) : ?&gt;
-&lt;table class='u-table' style='width:auto;max-width:100%'&gt;
+&lt;table class='u-table pm-grid' style='width:auto;max-width:100%'&gt;
 	&lt;tr&gt;&lt;th&gt;Device&lt;/th&gt;&lt;th&gt;Current name&lt;/th&gt;&lt;th&gt;Rename&lt;/th&gt;&lt;th&gt;&lt;/th&gt;&lt;/tr&gt;
 	&lt;? foreach ($pm_rows as $r) : ?&gt;
 	&lt;tr&gt;
@@ -259,6 +262,21 @@ label.switch-button input:checked + .toggle-slider {
 }
 label.switch-button input:checked + .toggle-slider:before {
 	transform: translateX(22px);
+}
+
+/* Roomier data grids: give columns breathing room and a faint separator so
+   adjacent values never read as one run of text. */
+table.pm-grid {
+	border-collapse: separate;
+	border-spacing: 0;
+}
+table.pm-grid th,
+table.pm-grid td {
+	padding: 10px 26px;
+}
+table.pm-grid th + th,
+table.pm-grid td + td {
+	border-left: 1px solid rgba(255, 255, 255, 0.15);
 }
 
 </INLINE>
@@ -610,13 +628,17 @@ cleanup_stale_shares() {
 }
 
 unmount_all_dev() {
-	local mp
+	local mp root
+	root=$(mount_point "$1")
 	for mp in $(device_mounts "$1"); do
 		umount "$mp" 2&gt;/dev/null || umount -l "$mp" 2&gt;/dev/null
 	done
-	for mp in $(unit_mounts "$1"); do
+	# Everything under the unit root (volume folders, partition mounts).
+	for mp in $(unit_mounts "$root"); do
 		umount "$mp" 2&gt;/dev/null || umount -l "$mp" 2&gt;/dev/null
 	done
+	# Drop volume folders left empty by an unmount or ejected disc.
+	[ -d "$root" ] &amp;&amp; find "$root" -mindepth 1 -maxdepth 1 -type d -empty -delete 2&gt;/dev/null
 }
 
 </INLINE>
@@ -759,7 +781,7 @@ if [ -n "$(echo "$PARTS" | tr -d '[:space:]')" ]; then
 			iso9660|udf) opts="-o ro" ;;
 			*) opts="" ;;
 		esac
-		if mount -t "$pfs" $opts "/dev/$part" "$MP/$sub" 2&gt;/dev/null; then
+		if timeout 45 mount -t "$pfs" $opts "/dev/$part" "$MP/$sub" 2&gt;/dev/null; then
 			COUNT=$((COUNT + 1))
 			plog "Mounted '/dev/$part' ($pfs) at '$MP/$sub'."
 		else
@@ -791,21 +813,31 @@ fi
 
 clear_placeholders "$MP"
 
+# The disc's contents live in their own folder inside the unit share, named
+# after the disc's volume label, so the share always shows which disc it is.
+VOL=$(blkid -o value -s LABEL "/dev/$DEV" 2&gt;/dev/null | head -n 1)
+[ -n "$VOL" ] || VOL=$(lsblk -nlo LABEL "/dev/$DEV" 2&gt;/dev/null | grep -v '^$' | head -n 1)
+VOL=$(safe_name "$VOL")
+[ -n "$VOL" ] || VOL="DISC"
+VP="$MP/$VOL"
+mkdir -p "$VP"
+
 case "$FS" in
 	iso9660|udf|udf_filesystem) OPTS="-o ro" ; RW="0" ;;
 	vfat|fat|fat32|exfat|ntfs|hfs+|ext2|ext3|ext4|btrfs|xfs) OPTS="" ; RW="1" ;;
 	*) OPTS="-o ro" ; RW="0" ;;
 esac
 
-if mount -t "$FS" $OPTS "/dev/$DEV" "$MP" 2&gt;/dev/null; then
-	plog "Mounted '/dev/$DEV' ($FS) at '$MP'."
+if timeout 45 mount -t "$FS" $OPTS "/dev/$DEV" "$VP" 2&gt;/dev/null; then
+	plog "Mounted '/dev/$DEV' ($FS) at '$VP'."
 	# Read-only medium with no files: show the empty-media placeholder.
-	if [ "$RW" = "0" ] &amp;&amp; [ -z "$(ls -A "$MP" 2&gt;/dev/null)" ]; then
-		set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
+	if [ "$RW" = "0" ] &amp;&amp; [ -z "$(ls -A "$VP" 2&gt;/dev/null)" ]; then
+		set_placeholder "$VP" "$PLACEHOLDER_EMPTY"
 	fi
 	ensure_share "$DEV" "$MP"
 	echo "Mounted."
 else
+	rmdir "$VP" 2&gt;/dev/null
 	set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
 	ensure_share "$DEV" "$MP"
 	plog "Error: cannot mount '/dev/$DEV' ($FS)."

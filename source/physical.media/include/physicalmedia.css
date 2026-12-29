@@ -41,3 +41,18 @@ label.switch-button input:checked + .toggle-slider {
 label.switch-button input:checked + .toggle-slider:before {
 	transform: translateX(22px);
 }
+
+/* Roomier data grids: give columns breathing room and a faint separator so
+   adjacent values never read as one run of text. */
+table.pm-grid {
+	border-collapse: separate;
+	border-spacing: 0;
+}
+table.pm-grid th,
+table.pm-grid td {
+	padding: 10px 26px;
+}
+table.pm-grid th + th,
+table.pm-grid td + td {
+	border-left: 1px solid rgba(255, 255, 255, 0.15);
+}

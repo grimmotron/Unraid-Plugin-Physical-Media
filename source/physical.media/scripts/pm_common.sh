@@ -248,11 +248,15 @@ cleanup_stale_shares() {
 }
 
 unmount_all_dev() {
-	local mp
+	local mp root
+	root=$(mount_point "$1")
 	for mp in $(device_mounts "$1"); do
 		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null
 	done
-	for mp in $(unit_mounts "$1"); do
+	# Everything under the unit root (volume folders, partition mounts).
+	for mp in $(unit_mounts "$root"); do
 		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null
 	done
+	# Drop volume folders left empty by an unmount or ejected disc.
+	[ -d "$root" ] && find "$root" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null
 }

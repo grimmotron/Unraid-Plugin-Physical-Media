@@ -41,7 +41,7 @@ if [ -n "$(echo "$PARTS" | tr -d '[:space:]')" ]; then
 			iso9660|udf) opts="-o ro" ;;
 			*) opts="" ;;
 		esac
-		if mount -t "$pfs" $opts "/dev/$part" "$MP/$sub" 2>/dev/null; then
+		if timeout 45 mount -t "$pfs" $opts "/dev/$part" "$MP/$sub" 2>/dev/null; then
 			COUNT=$((COUNT + 1))
 			plog "Mounted '/dev/$part' ($pfs) at '$MP/$sub'."
 		else
@@ -73,21 +73,31 @@ fi
 
 clear_placeholders "$MP"
 
+# The disc's contents live in their own folder inside the unit share, named
+# after the disc's volume label, so the share always shows which disc it is.
+VOL=$(blkid -o value -s LABEL "/dev/$DEV" 2>/dev/null | head -n 1)
+[ -n "$VOL" ] || VOL=$(lsblk -nlo LABEL "/dev/$DEV" 2>/dev/null | grep -v '^$' | head -n 1)
+VOL=$(safe_name "$VOL")
+[ -n "$VOL" ] || VOL="DISC"
+VP="$MP/$VOL"
+mkdir -p "$VP"
+
 case "$FS" in
 	iso9660|udf|udf_filesystem) OPTS="-o ro" ; RW="0" ;;
 	vfat|fat|fat32|exfat|ntfs|hfs+|ext2|ext3|ext4|btrfs|xfs) OPTS="" ; RW="1" ;;
 	*) OPTS="-o ro" ; RW="0" ;;
 esac
 
-if mount -t "$FS" $OPTS "/dev/$DEV" "$MP" 2>/dev/null; then
-	plog "Mounted '/dev/$DEV' ($FS) at '$MP'."
+if timeout 45 mount -t "$FS" $OPTS "/dev/$DEV" "$VP" 2>/dev/null; then
+	plog "Mounted '/dev/$DEV' ($FS) at '$VP'."
 	# Read-only medium with no files: show the empty-media placeholder.
-	if [ "$RW" = "0" ] && [ -z "$(ls -A "$MP" 2>/dev/null)" ]; then
-		set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
+	if [ "$RW" = "0" ] && [ -z "$(ls -A "$VP" 2>/dev/null)" ]; then
+		set_placeholder "$VP" "$PLACEHOLDER_EMPTY"
 	fi
 	ensure_share "$DEV" "$MP"
 	echo "Mounted."
 else
+	rmdir "$VP" 2>/dev/null
 	set_placeholder "$MP" "$PLACEHOLDER_EMPTY"
 	ensure_share "$DEV" "$MP"
 	plog "Error: cannot mount '/dev/$DEV' ($FS)."

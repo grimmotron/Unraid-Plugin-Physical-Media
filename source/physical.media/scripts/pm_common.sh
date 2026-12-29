@@ -185,10 +185,13 @@ smb_rm() {
 # Usage: ensure_share <devname> <mountpoint>
 ensure_share() {
 	local mp="$2" rw="0" fat="0" opts
+	mkdir -p "$mp"
+	# Hidden marker proving this folder is ours, so cleanup_stale_shares can
+	# reclaim it without ever guessing about Unassigned Devices' folders.
+	touch "$mp/.physical-media" 2>/dev/null
 	if ! enabled || [ "$(get_cfg SHARE)" != "yes" ]; then
 		return 0
 	fi
-	mkdir -p "$mp"
 	opts=$(awk -v m="$mp" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print $4; exit}' /proc/mounts)
 	case "$opts" in
 		*ro*) rw="0" ;;
@@ -211,6 +214,7 @@ cleanup_stale_shares() {
 	for f in /etc/samba/unassigned-shares/*.conf; do
 		[ -f "$f" ] || continue
 		p=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1)
+		p=$(echo "$p" | sed 's/[[:space:]]*$//')
 		case "$p" in /mnt/disks/*) ;; *) continue ;; esac
 		[ -d "$p" ] && continue
 		smb_rm "$p"
@@ -223,34 +227,36 @@ cleanup_stale_shares() {
 			if ($s === false) exit;
 			$n = 0;
 			$out = preg_replace_callback("/^\[[^\]]+\][^\[]*/ms", function($m) use (&$n) {
-				if (preg_match("/path\s*=\s*(\/mnt\/disks\/\S+)/i", $m[0], $p) && !is_dir($p[1])) { $n++; return ""; }
+				if (preg_match("/path\s*=\s*(.+)$/im", $m[0], $p) && !is_dir(trim($p[1]))) { $n++; return ""; }
 				return $m[0];
 			}, $s);
 			if ($n > 0) { file_put_contents($f, $out); exec("/etc/rc.d/rc.samba restart"); }
 		' 2>/dev/null
 	fi
-	# Reclaim Physical Media unit folders that no longer belong to any current
-	# unit: rename residue, folders left behind by a name change (e.g. the old
-	# spaced stock name), placeholder-only leftovers. A folder counts as ours
-	# only if it is a current unit root, holds one of our device mounts, or
-	# holds one of our placeholder files - Unassigned Devices keeps its own
-	# disks in the same /mnt/disks tree and those must never be touched.
-	local d m cur ours
+	# Reclaim unit folders that no longer belong to any current unit: rename
+	# residue, folders left behind by a name change (e.g. the old spaced stock
+	# name), placeholder-only leftovers. The rule is inverted on purpose:
+	# instead of proving a folder is ours, we prove it is NOT Unassigned
+	# Devices'. Anything with a non-optical/floppy mount under it (sd*,
+	# nvme*, UUID=..., ...) is left completely alone, mounted or not. What is
+	# left is only removed when it carries our hidden marker, one of our
+	# placeholder files, or a mount of one of our own devices.
+	local d m cur keep ours
 	for d in /mnt/disks/*/; do
 		d=${d%/}
-		ours=""
+		keep=""
 		for cur in $(list_pm_devs); do
-			[ "$d" = "$(mount_point "$cur")" ] && { ours="keep"; break; }
-			for m in $(device_mounts "$cur"); do
-				if [ "$m" = "$d" ] || [ "${m#"$d"/}" != "$m" ]; then ours="yes"; break; fi
-			done
-			[ -n "$ours" ] && break
+			[ "$d" = "$(mount_point "$cur")" ] && { keep="yes"; break; }
 		done
-		if [ -z "$ours" ]; then
-			[ -e "$d/$PLACEHOLDER_NONE" ] || [ -e "$d/$PLACEHOLDER_EMPTY" ] && ours="yes"
+		[ -n "$keep" ] && continue
+		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print $1}' /proc/mounts 2>/dev/null | grep -qvE '^/dev/(sr|fd)[0-9]+'; then
+			continue
 		fi
+		ours=""
+		[ -e "$d/.physical-media" ] && ours="yes"
+		[ -e "$d/$PLACEHOLDER_NONE" ] || [ -e "$d/$PLACEHOLDER_EMPTY" ] && ours="yes"
+		[ -z "$ours" ] && [ -n "$(unit_mounts "$d")" ] && ours="yes"
 		[ -n "$ours" ] || continue
-		[ "$ours" = "keep" ] && continue
 		while read -r m; do
 			umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null
 		done < <(unit_mounts "$d")

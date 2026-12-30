@@ -1,13 +1,14 @@
 Menu="Main:5"
 Title="Physical Media"
-Icon="fa-dot-circle-o"
+Tag="unlink"
 ---
 <?php
 /* Physical Media - single page: enable toggle, settings, rename, unit actions.
-   Registered the same way Unassigned Devices registers its page (a Menu entry
-   under Main with no Type line), so the contents render only on this page and
-   never leak into the Main tab. Clicking the plugin on the Plugins page opens
-   it via the launch path in the .plg. */
+   Registered with the exact header Unassigned Devices uses for its own page
+   (Menu + Title + Tag="unlink"; no Type line, no Icon line). Tag="unlink" is
+   what keeps the page unlinked from the tab navigation, so its contents render
+   only on this page and never inline at the bottom of the Main tab. Clicking
+   the plugin on the Plugins page opens it via the launch path in the .plg. */
 
 $pm_plugin = "physical.media";
 $pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";

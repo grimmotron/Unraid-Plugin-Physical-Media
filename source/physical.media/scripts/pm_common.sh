@@ -206,19 +206,30 @@ remove_share() {
 	smb_rm "$1"
 }
 
-# Purge leftover SMB shares that point at /mnt/disks folders which no longer
-# exist (old names left behind by renames), in both the current share store
-# (/etc/samba/unassigned-shares/*.conf) and the legacy smb-extra.conf.
+# Clean up stale Physical Media unit folders and share configs.
+#
+# Design rule (learned the hard way): a folder under /mnt/disks is removed
+# only when ALL of the following hold. Every check is independent, so a single
+# broken assumption can never delete a disk that is still in use:
+#   1. It is not the current mount point of a Physical Media unit.
+#   2. Nothing is mounted under it right now, by ANY device (exact match and
+#      prefix match against /proc/mounts, spaces unescaped). A live mount
+#      means the folder is in use - stale or not, it stays.
+#   3. No Unassigned Devices share config points at it.
+#   4. No Unassigned Devices config file mentions it.
+#   5. It is provably ours: a .physical-media marker, one of our placeholder
+#      files, or a unit-name pattern (Optical-Drive_* / Floppy-Drive_*).
+# Every keep-or-remove decision is logged to the syslog (tag physical-media).
 cleanup_stale_shares() {
-	local f p
+	local f d cur ours
 	for f in /etc/samba/unassigned-shares/*.conf; do
 		[ -f "$f" ] || continue
-		p=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1)
-		p=$(echo "$p" | sed 's/[[:space:]]*$//')
-		case "$p" in /mnt/disks/*) ;; *) continue ;; esac
-		[ -d "$p" ] && continue
-		smb_rm "$p"
-		plog "Removed stale SMB share '$p'."
+		d=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1)
+		d=$(echo "$d" | sed 's/[[:space:]]*$//')
+		case "$d" in /mnt/disks/*) ;; *) continue ;; esac
+		[ -d "$d" ] && continue
+		smb_rm "$d"
+		plog "Removed stale SMB share '$d'."
 	done
 	if [ -f /boot/config/smb-extra.conf ]; then
 		php -r '
@@ -233,38 +244,50 @@ cleanup_stale_shares() {
 			if ($n > 0) { file_put_contents($f, $out); exec("/etc/rc.d/rc.samba restart"); }
 		' 2>/dev/null
 	fi
-	# Reclaim unit folders that no longer belong to any current unit: rename
-	# residue, folders left behind by a name change (e.g. the old spaced stock
-	# name), placeholder-only leftovers. Two proofs are required before a
-	# folder is touched. First it must be provably ours: it carries our hidden
-	# marker, one of our placeholder files, or a mount of one of our own
-	# devices. Then it must be provably NOT Unassigned Devices': anything with
-	# a non-optical/floppy mount under it (sd*, nvme*, UUID=..., ...) is left
-	# completely alone, mounted or not. Every non-trivial decision is logged
-	# (tag physical-media), so any stray unmount can be traced to a line.
-	local d m cur keep ours
 	for d in /mnt/disks/*/; do
 		d=${d%/}
-		keep=""
+		[ -d "$d" ] || continue
+		# 1) Current unit root: the unit loop recreates its share config right
+		# after this runs, so removing it here only unmounts for no reason.
 		for cur in $(list_pm_devs); do
-			[ "$d" = "$(mount_point "$cur")" ] && { keep="yes"; break; }
+			[ "$d" = "$(mount_point "$cur")" ] && continue 2
 		done
-		[ -n "$keep" ] && continue
-		ours=""
-		[ -e "$d/.physical-media" ] && ours="yes"
-		[ -e "$d/$PLACEHOLDER_NONE" ] || [ -e "$d/$PLACEHOLDER_EMPTY" ] && ours="yes"
-		[ -z "$ours" ] && [ -n "$(unit_mounts "$d")" ] && ours="yes"
-		[ -n "$ours" ] || continue
-		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print $1}' /proc/mounts 2>/dev/null | grep -qvE '^/dev/(sr|fd)[0-9]+'; then
-			plog "cleanup: left '$d' alone (ours, but a hard-drive mount lives under it)."
+		# 2) Hard veto: any live mount at or under this folder, any device.
+		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} p == m || index(p, m "/") == 1 {found=1; exit} END{exit !found}' /proc/mounts 2>/dev/null; then
+			plog "cleanup: kept '$d' (live mount under it)."
 			continue
 		fi
+		# 3) An Unassigned Devices share config references it.
+		for f in /etc/samba/unassigned-shares/*.conf; do
+			[ -f "$f" ] || continue
+			if [ "$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1 | sed 's/[[:space:]]*$//')" = "$d" ]; then
+				plog "cleanup: kept '$d' (an Unassigned Devices share config points at it)."
+				continue 2
+			fi
+		done
+		# 4) An Unassigned Devices config file mentions it.
+		if grep -rqs -- "$d" /boot/config/unassigned.devices /boot/config/unassigned.devices.cfg 2>/dev/null; then
+			plog "cleanup: kept '$d' (an Unassigned Devices config mentions it)."
+			continue
+		fi
+		# 5) Proof of ownership.
+		ours=""
+		[ -e "$d/.physical-media" ] && ours="marker file"
+		{ [ -e "$d/$PLACEHOLDER_NONE" ] || [ -e "$d/$PLACEHOLDER_EMPTY" ]; } && [ -z "$ours" ] && ours="placeholder file"
+		case "${d##*/}" in
+			Optical-Drive_*|Floppy-Drive_*) [ -z "$ours" ] && ours="unit-name pattern" ;;
+		esac
+		if [ -z "$ours" ]; then
+			plog "cleanup: kept '$d' (not ours)."
+			continue
+		fi
+		# Ours and inert: reclaim it.
 		while read -r m; do
 			umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null
 		done < <(unit_mounts "$d")
 		smb_rm "$d"
 		rm -rf "$d" 2>/dev/null
-		plog "Removed stale unit folder '$d'."
+		plog "Removed stale unit folder '$d' (ours: $ours, nothing mounted under it)."
 	done
 }
 

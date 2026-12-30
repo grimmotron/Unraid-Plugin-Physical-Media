@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "physical.media">
 <!ENTITY author    "&lt;b&gt;GRIMMOTRON&lt;/b&gt;">
-<!ENTITY version   "2026.12.30.0002">
+<!ENTITY version   "2026.12.30.0003">
 <!ENTITY launch    "Main/PhysicalMedia">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
@@ -13,16 +13,8 @@
 <CHANGES>
 ###&name;
 ###&version;
-- 2026.12.30.0002 - The plugin page now registers exactly like Unassigned Devices' page does: its settings appear only on its own page (opened by clicking the plugin), and nothing leaks into the Main tab anymore. Cleanup also logs every folder decision to the syslog (tag physical-media), so any future stray unmount can be traced to an exact line.
-- 2026.12.30 - Unassigned Devices disks are safe: cleanup only reclaims folders that are provably ours (marked, placeholder-bearing, or holding optical/floppy mounts); anything with a hard-drive mount under it is never touched.
-- 2026.12.29 - Space-free unit names (e.g. Optical-Drive_hp-DVDROM-DH20N); discs mount into a volume-named folder inside the share; leftover folders from renames are reclaimed.
-- 2026.12.28 - Fixed mount/unmount buttons, toggles, settings save and the devices grid; slow discs no longer stall mounting.
-- Icon fix: the icon is now delivered by the install script (the old post-install block was silently skipped by Unraid) and restored from a flash cache at every boot.
-- Initial release: optical and floppy drive detection, mounting, SMB sharing (via Unassigned Devices), Main-page section, enable toggle (default OFF).
-
-Meanwhile, in the hardware hall of fame: the floppy disk, 1.44 MB of pure optimism on a platter that doubles as a dust magnet; and the optical disc, spinning at full speed in a sealed tray, pretending not to hear you call it "media".
-Respect both. One of them will still read your 1998 tax return, and the other one holds the entire family photo archive at 1.44 MB per file.
-Meanwhile, the plugin itself has learned manners: its settings no longer wander into the Main tab uninvited (unlike optical discs, which wander into every tray in the house), and Unassigned Devices' disks now sit behind velvet ropes - looked at, never touched. The floppy, for its part, remains the only storage medium ever to hold 1.44 MB and one very big dream.
+- 2026.12.30.0003 - Unassigned Devices disks are now untouchable by Physical Media: cleanup refuses any folder with a live mount under it, any folder Unassigned Devices still references, or anything not provably ours - and logs every keep-or-remove decision to the syslog (tag physical-media). The plugin page now uses the exact page header Unassigned Devices uses, so nothing renders on the Main tab. Release notes keep only the newest version now, per request.
+Four hard drives survived another plugin update without so much as a scratch, because the cleanup script now checks four independent locks before touching anything - a lesson it paid for in unmounts. The floppy, as ever, remains the only storage medium confident that 1.44 MB was a technical limit rather than a personal slight.
 </CHANGES>
 
 <FILE Run="/bin/bash" Method="pre-install">
@@ -47,14 +39,15 @@ SHARE="yes"
 <INLINE>
 Menu="Main:5"
 Title="Physical Media"
-Icon="fa-dot-circle-o"
+Tag="unlink"
 ---
 &lt;?php
 /* Physical Media - single page: enable toggle, settings, rename, unit actions.
-   Registered the same way Unassigned Devices registers its page (a Menu entry
-   under Main with no Type line), so the contents render only on this page and
-   never leak into the Main tab. Clicking the plugin on the Plugins page opens
-   it via the launch path in the .plg. */
+   Registered with the exact header Unassigned Devices uses for its own page
+   (Menu + Title + Tag="unlink"; no Type line, no Icon line). Tag="unlink" is
+   what keeps the page unlinked from the tab navigation, so its contents render
+   only on this page and never inline at the bottom of the Main tab. Clicking
+   the plugin on the Plugins page opens it via the launch path in the .plg. */
 
 $pm_plugin = "physical.media";
 $pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";
@@ -596,19 +589,30 @@ remove_share() {
 	smb_rm "$1"
 }
 
-# Purge leftover SMB shares that point at /mnt/disks folders which no longer
-# exist (old names left behind by renames), in both the current share store
-# (/etc/samba/unassigned-shares/*.conf) and the legacy smb-extra.conf.
+# Clean up stale Physical Media unit folders and share configs.
+#
+# Design rule (learned the hard way): a folder under /mnt/disks is removed
+# only when ALL of the following hold. Every check is independent, so a single
+# broken assumption can never delete a disk that is still in use:
+#   1. It is not the current mount point of a Physical Media unit.
+#   2. Nothing is mounted under it right now, by ANY device (exact match and
+#      prefix match against /proc/mounts, spaces unescaped). A live mount
+#      means the folder is in use - stale or not, it stays.
+#   3. No Unassigned Devices share config points at it.
+#   4. No Unassigned Devices config file mentions it.
+#   5. It is provably ours: a .physical-media marker, one of our placeholder
+#      files, or a unit-name pattern (Optical-Drive_* / Floppy-Drive_*).
+# Every keep-or-remove decision is logged to the syslog (tag physical-media).
 cleanup_stale_shares() {
-	local f p
+	local f d cur ours
 	for f in /etc/samba/unassigned-shares/*.conf; do
 		[ -f "$f" ] || continue
-		p=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1)
-		p=$(echo "$p" | sed 's/[[:space:]]*$//')
-		case "$p" in /mnt/disks/*) ;; *) continue ;; esac
-		[ -d "$p" ] &amp;&amp; continue
-		smb_rm "$p"
-		plog "Removed stale SMB share '$p'."
+		d=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1)
+		d=$(echo "$d" | sed 's/[[:space:]]*$//')
+		case "$d" in /mnt/disks/*) ;; *) continue ;; esac
+		[ -d "$d" ] &amp;&amp; continue
+		smb_rm "$d"
+		plog "Removed stale SMB share '$d'."
 	done
 	if [ -f /boot/config/smb-extra.conf ]; then
 		php -r '
@@ -623,38 +627,50 @@ cleanup_stale_shares() {
 			if ($n &gt; 0) { file_put_contents($f, $out); exec("/etc/rc.d/rc.samba restart"); }
 		' 2&gt;/dev/null
 	fi
-	# Reclaim unit folders that no longer belong to any current unit: rename
-	# residue, folders left behind by a name change (e.g. the old spaced stock
-	# name), placeholder-only leftovers. Two proofs are required before a
-	# folder is touched. First it must be provably ours: it carries our hidden
-	# marker, one of our placeholder files, or a mount of one of our own
-	# devices. Then it must be provably NOT Unassigned Devices': anything with
-	# a non-optical/floppy mount under it (sd*, nvme*, UUID=..., ...) is left
-	# completely alone, mounted or not. Every non-trivial decision is logged
-	# (tag physical-media), so any stray unmount can be traced to a line.
-	local d m cur keep ours
 	for d in /mnt/disks/*/; do
 		d=${d%/}
-		keep=""
+		[ -d "$d" ] || continue
+		# 1) Current unit root: the unit loop recreates its share config right
+		# after this runs, so removing it here only unmounts for no reason.
 		for cur in $(list_pm_devs); do
-			[ "$d" = "$(mount_point "$cur")" ] &amp;&amp; { keep="yes"; break; }
+			[ "$d" = "$(mount_point "$cur")" ] &amp;&amp; continue 2
 		done
-		[ -n "$keep" ] &amp;&amp; continue
-		ours=""
-		[ -e "$d/.physical-media" ] &amp;&amp; ours="yes"
-		[ -e "$d/$PLACEHOLDER_NONE" ] || [ -e "$d/$PLACEHOLDER_EMPTY" ] &amp;&amp; ours="yes"
-		[ -z "$ours" ] &amp;&amp; [ -n "$(unit_mounts "$d")" ] &amp;&amp; ours="yes"
-		[ -n "$ours" ] || continue
-		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print $1}' /proc/mounts 2&gt;/dev/null | grep -qvE '^/dev/(sr|fd)[0-9]+'; then
-			plog "cleanup: left '$d' alone (ours, but a hard-drive mount lives under it)."
+		# 2) Hard veto: any live mount at or under this folder, any device.
+		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} p == m || index(p, m "/") == 1 {found=1; exit} END{exit !found}' /proc/mounts 2&gt;/dev/null; then
+			plog "cleanup: kept '$d' (live mount under it)."
 			continue
 		fi
+		# 3) An Unassigned Devices share config references it.
+		for f in /etc/samba/unassigned-shares/*.conf; do
+			[ -f "$f" ] || continue
+			if [ "$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1 | sed 's/[[:space:]]*$//')" = "$d" ]; then
+				plog "cleanup: kept '$d' (an Unassigned Devices share config points at it)."
+				continue 2
+			fi
+		done
+		# 4) An Unassigned Devices config file mentions it.
+		if grep -rqs -- "$d" /boot/config/unassigned.devices /boot/config/unassigned.devices.cfg 2&gt;/dev/null; then
+			plog "cleanup: kept '$d' (an Unassigned Devices config mentions it)."
+			continue
+		fi
+		# 5) Proof of ownership.
+		ours=""
+		[ -e "$d/.physical-media" ] &amp;&amp; ours="marker file"
+		{ [ -e "$d/$PLACEHOLDER_NONE" ] || [ -e "$d/$PLACEHOLDER_EMPTY" ]; } &amp;&amp; [ -z "$ours" ] &amp;&amp; ours="placeholder file"
+		case "${d##*/}" in
+			Optical-Drive_*|Floppy-Drive_*) [ -z "$ours" ] &amp;&amp; ours="unit-name pattern" ;;
+		esac
+		if [ -z "$ours" ]; then
+			plog "cleanup: kept '$d' (not ours)."
+			continue
+		fi
+		# Ours and inert: reclaim it.
 		while read -r m; do
 			umount "$m" 2&gt;/dev/null || umount -l "$m" 2&gt;/dev/null
 		done &lt; &lt;(unit_mounts "$d")
 		smb_rm "$d"
 		rm -rf "$d" 2&gt;/dev/null
-		plog "Removed stale unit folder '$d'."
+		plog "Removed stale unit folder '$d' (ours: $ours, nothing mounted under it)."
 	done
 }
 

@@ -32,6 +32,15 @@ try {
 $version = '{0}.{1:d4}' -f $today, $buildNum
 Set-Content -Path $counterFile -Value $version -Encoding ascii
 
+# ---------------------------------------------------------------------------
+# EDIT PER RELEASE. Only the newest version note and ONE joke are written into
+# the .plg on every build, so <CHANGES> never grows without bound; older notes
+# and jokes are intentionally dropped each time (per user request).
+# Keep these strings free of apostrophes (single-quoted PowerShell).
+# ---------------------------------------------------------------------------
+$releaseNote = 'Unassigned Devices disks are now untouchable by Physical Media: cleanup refuses any folder with a live mount under it, any folder Unassigned Devices still references, or anything not provably ours - and logs every keep-or-remove decision to the syslog (tag physical-media). The plugin page now uses the exact page header Unassigned Devices uses, so nothing renders on the Main tab. Release notes keep only the newest version now, per request.'
+$releaseJoke = 'Four hard drives survived another plugin update without so much as a scratch, because the cleanup script now checks four independent locks before touching anything - a lesson it paid for in unmounts. The floppy, as ever, remains the only storage medium confident that 1.44 MB was a technical limit rather than a personal slight.'
+
 # Icon: whatever PNG sits in images/ (only the file name goes in the .plg).
 $pngFile = Get-ChildItem -Path (Join-Path $src 'images') -Filter '*.png' | Select-Object -First 1
 if (-not $pngFile) { throw "No .png icon found under $src\images" }
@@ -57,16 +66,8 @@ $sb = [System.Text.StringBuilder]::new()
 [void]$sb.AppendLine('<CHANGES>')
 [void]$sb.AppendLine('###&name;')
 [void]$sb.AppendLine('###&version;')
-[void]$sb.AppendLine('- 2026.12.30.0002 - The plugin page now registers exactly like Unassigned Devices'' page does: its settings appear only on its own page (opened by clicking the plugin), and nothing leaks into the Main tab anymore. Cleanup also logs every folder decision to the syslog (tag physical-media), so any future stray unmount can be traced to an exact line.')
-[void]$sb.AppendLine('- 2026.12.30 - Unassigned Devices disks are safe: cleanup only reclaims folders that are provably ours (marked, placeholder-bearing, or holding optical/floppy mounts); anything with a hard-drive mount under it is never touched.')
-[void]$sb.AppendLine('- 2026.12.29 - Space-free unit names (e.g. Optical-Drive_hp-DVDROM-DH20N); discs mount into a volume-named folder inside the share; leftover folders from renames are reclaimed.')
-[void]$sb.AppendLine('- 2026.12.28 - Fixed mount/unmount buttons, toggles, settings save and the devices grid; slow discs no longer stall mounting.')
-[void]$sb.AppendLine('- Icon fix: the icon is now delivered by the install script (the old post-install block was silently skipped by Unraid) and restored from a flash cache at every boot.')
-[void]$sb.AppendLine('- Initial release: optical and floppy drive detection, mounting, SMB sharing (via Unassigned Devices), Main-page section, enable toggle (default OFF).')
-[void]$sb.AppendLine('')
-[void]$sb.AppendLine('Meanwhile, in the hardware hall of fame: the floppy disk, 1.44 MB of pure optimism on a platter that doubles as a dust magnet; and the optical disc, spinning at full speed in a sealed tray, pretending not to hear you call it "media".')
-[void]$sb.AppendLine('Respect both. One of them will still read your 1998 tax return, and the other one holds the entire family photo archive at 1.44 MB per file.')
-[void]$sb.AppendLine('Meanwhile, the plugin itself has learned manners: its settings no longer wander into the Main tab uninvited (unlike optical discs, which wander into every tray in the house), and Unassigned Devices'' disks now sit behind velvet ropes - looked at, never touched. The floppy, for its part, remains the only storage medium ever to hold 1.44 MB and one very big dream.')
+[void]$sb.AppendLine("- $version - $releaseNote")
+[void]$sb.AppendLine($releaseJoke)
 [void]$sb.AppendLine('</CHANGES>')
 [void]$sb.AppendLine('')
 

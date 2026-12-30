@@ -1,11 +1,13 @@
 Menu="Main:5"
-Type="xmenu"
 Title="Physical Media"
 Icon="fa-dot-circle-o"
 ---
 <?php
 /* Physical Media - single page: enable toggle, settings, rename, unit actions.
-   Only reachable by clicking the plugin icon on the Plugins page (xmenu). */
+   Registered the same way Unassigned Devices registers its page (a Menu entry
+   under Main with no Type line), so the contents render only on this page and
+   never leak into the Main tab. Clicking the plugin on the Plugins page opens
+   it via the launch path in the .plg. */
 
 $pm_plugin = "physical.media";
 $pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";

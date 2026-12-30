@@ -235,12 +235,13 @@ cleanup_stale_shares() {
 	fi
 	# Reclaim unit folders that no longer belong to any current unit: rename
 	# residue, folders left behind by a name change (e.g. the old spaced stock
-	# name), placeholder-only leftovers. The rule is inverted on purpose:
-	# instead of proving a folder is ours, we prove it is NOT Unassigned
-	# Devices'. Anything with a non-optical/floppy mount under it (sd*,
-	# nvme*, UUID=..., ...) is left completely alone, mounted or not. What is
-	# left is only removed when it carries our hidden marker, one of our
-	# placeholder files, or a mount of one of our own devices.
+	# name), placeholder-only leftovers. Two proofs are required before a
+	# folder is touched. First it must be provably ours: it carries our hidden
+	# marker, one of our placeholder files, or a mount of one of our own
+	# devices. Then it must be provably NOT Unassigned Devices': anything with
+	# a non-optical/floppy mount under it (sd*, nvme*, UUID=..., ...) is left
+	# completely alone, mounted or not. Every non-trivial decision is logged
+	# (tag physical-media), so any stray unmount can be traced to a line.
 	local d m cur keep ours
 	for d in /mnt/disks/*/; do
 		d=${d%/}
@@ -249,14 +250,15 @@ cleanup_stale_shares() {
 			[ "$d" = "$(mount_point "$cur")" ] && { keep="yes"; break; }
 		done
 		[ -n "$keep" ] && continue
-		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print $1}' /proc/mounts 2>/dev/null | grep -qvE '^/dev/(sr|fd)[0-9]+'; then
-			continue
-		fi
 		ours=""
 		[ -e "$d/.physical-media" ] && ours="yes"
 		[ -e "$d/$PLACEHOLDER_NONE" ] || [ -e "$d/$PLACEHOLDER_EMPTY" ] && ours="yes"
 		[ -z "$ours" ] && [ -n "$(unit_mounts "$d")" ] && ours="yes"
 		[ -n "$ours" ] || continue
+		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print $1}' /proc/mounts 2>/dev/null | grep -qvE '^/dev/(sr|fd)[0-9]+'; then
+			plog "cleanup: left '$d' alone (ours, but a hard-drive mount lives under it)."
+			continue
+		fi
 		while read -r m; do
 			umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null
 		done < <(unit_mounts "$d")

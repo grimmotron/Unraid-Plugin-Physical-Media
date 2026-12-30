@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "physical.media">
 <!ENTITY author    "&lt;b&gt;GRIMMOTRON&lt;/b&gt;">
-<!ENTITY version   "2026.12.30.0001">
+<!ENTITY version   "2026.12.30.0002">
 <!ENTITY launch    "Main/PhysicalMedia">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
@@ -13,6 +13,7 @@
 <CHANGES>
 ###&name;
 ###&version;
+- 2026.12.30.0002 - The plugin page now registers exactly like Unassigned Devices' page does: its settings appear only on its own page (opened by clicking the plugin), and nothing leaks into the Main tab anymore. Cleanup also logs every folder decision to the syslog (tag physical-media), so any future stray unmount can be traced to an exact line.
 - 2026.12.30 - Unassigned Devices disks are safe: cleanup only reclaims folders that are provably ours (marked, placeholder-bearing, or holding optical/floppy mounts); anything with a hard-drive mount under it is never touched.
 - 2026.12.29 - Space-free unit names (e.g. Optical-Drive_hp-DVDROM-DH20N); discs mount into a volume-named folder inside the share; leftover folders from renames are reclaimed.
 - 2026.12.28 - Fixed mount/unmount buttons, toggles, settings save and the devices grid; slow discs no longer stall mounting.
@@ -21,6 +22,7 @@
 
 Meanwhile, in the hardware hall of fame: the floppy disk, 1.44 MB of pure optimism on a platter that doubles as a dust magnet; and the optical disc, spinning at full speed in a sealed tray, pretending not to hear you call it "media".
 Respect both. One of them will still read your 1998 tax return, and the other one holds the entire family photo archive at 1.44 MB per file.
+Meanwhile, the plugin itself has learned manners: its settings no longer wander into the Main tab uninvited (unlike optical discs, which wander into every tray in the house), and Unassigned Devices' disks now sit behind velvet ropes - looked at, never touched. The floppy, for its part, remains the only storage medium ever to hold 1.44 MB and one very big dream.
 </CHANGES>
 
 <FILE Run="/bin/bash" Method="pre-install">
@@ -44,13 +46,15 @@ SHARE="yes"
 <FILE Name="/usr/local/emhttp/plugins/physical.media/PhysicalMedia.page" Mode="0644">
 <INLINE>
 Menu="Main:5"
-Type="xmenu"
 Title="Physical Media"
 Icon="fa-dot-circle-o"
 ---
 &lt;?php
 /* Physical Media - single page: enable toggle, settings, rename, unit actions.
-   Only reachable by clicking the plugin icon on the Plugins page (xmenu). */
+   Registered the same way Unassigned Devices registers its page (a Menu entry
+   under Main with no Type line), so the contents render only on this page and
+   never leak into the Main tab. Clicking the plugin on the Plugins page opens
+   it via the launch path in the .plg. */
 
 $pm_plugin = "physical.media";
 $pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";
@@ -621,12 +625,13 @@ cleanup_stale_shares() {
 	fi
 	# Reclaim unit folders that no longer belong to any current unit: rename
 	# residue, folders left behind by a name change (e.g. the old spaced stock
-	# name), placeholder-only leftovers. The rule is inverted on purpose:
-	# instead of proving a folder is ours, we prove it is NOT Unassigned
-	# Devices'. Anything with a non-optical/floppy mount under it (sd*,
-	# nvme*, UUID=..., ...) is left completely alone, mounted or not. What is
-	# left is only removed when it carries our hidden marker, one of our
-	# placeholder files, or a mount of one of our own devices.
+	# name), placeholder-only leftovers. Two proofs are required before a
+	# folder is touched. First it must be provably ours: it carries our hidden
+	# marker, one of our placeholder files, or a mount of one of our own
+	# devices. Then it must be provably NOT Unassigned Devices': anything with
+	# a non-optical/floppy mount under it (sd*, nvme*, UUID=..., ...) is left
+	# completely alone, mounted or not. Every non-trivial decision is logged
+	# (tag physical-media), so any stray unmount can be traced to a line.
 	local d m cur keep ours
 	for d in /mnt/disks/*/; do
 		d=${d%/}
@@ -635,14 +640,15 @@ cleanup_stale_shares() {
 			[ "$d" = "$(mount_point "$cur")" ] &amp;&amp; { keep="yes"; break; }
 		done
 		[ -n "$keep" ] &amp;&amp; continue
-		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print $1}' /proc/mounts 2&gt;/dev/null | grep -qvE '^/dev/(sr|fd)[0-9]+'; then
-			continue
-		fi
 		ours=""
 		[ -e "$d/.physical-media" ] &amp;&amp; ours="yes"
 		[ -e "$d/$PLACEHOLDER_NONE" ] || [ -e "$d/$PLACEHOLDER_EMPTY" ] &amp;&amp; ours="yes"
 		[ -z "$ours" ] &amp;&amp; [ -n "$(unit_mounts "$d")" ] &amp;&amp; ours="yes"
 		[ -n "$ours" ] || continue
+		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} index(p, m) == 1 {print $1}' /proc/mounts 2&gt;/dev/null | grep -qvE '^/dev/(sr|fd)[0-9]+'; then
+			plog "cleanup: left '$d' alone (ours, but a hard-drive mount lives under it)."
+			continue
+		fi
 		while read -r m; do
 			umount "$m" 2&gt;/dev/null || umount -l "$m" 2&gt;/dev/null
 		done &lt; &lt;(unit_mounts "$d")

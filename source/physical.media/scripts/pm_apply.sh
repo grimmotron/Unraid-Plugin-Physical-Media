@@ -16,14 +16,28 @@ NEW="$3"
 rename_unit() {
 	dev="$1"
 	old_mp="$2"
-	# Move any current mounts to the new mount point.
+	# Move any current mounts to the new mount point. Names may contain
+	# spaces, so read the mountpoints line by line and unmount deepest
+	# first - a bare for/$( ) split "TR00 BACON king" into three lonely
+	# words, umounted none of them, and let the ghost mount keep the old
+	# folder alive on every second rename.
 	mounted=""; subdirs=""
-	for m in $(unit_mounts "$old_mp"); do
+	while IFS= read -r m; do
+		[ -n "$m" ] || continue
 		mounted="yes"
 		rel=${m#"$old_mp"}
 		subdirs="$subdirs $rel"
 		umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null
-	done
+	done < <(unit_mounts "$old_mp" | sort -r)
+	# A busy disc can linger for a moment; one lazy retry before the old
+	# folder is deleted, so the live-mount veto cannot strand it.
+	if [ -n "$mounted" ] && [ -n "$(unit_mounts "$old_mp")" ]; then
+		sleep 1
+		while IFS= read -r m; do
+			[ -n "$m" ] || continue
+			umount -l "$m" 2>/dev/null
+		done < <(unit_mounts "$old_mp")
+	fi
 	remove_share "$old_mp"
 	# Remove the folder too: placeholder files make a plain rmdir fail, which
 	# is what left the old share folders (and their shares) behind forever.

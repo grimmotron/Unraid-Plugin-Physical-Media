@@ -1,14 +1,12 @@
-Menu="Main:5"
+Menu=""
 Title="Physical Media"
-Tag="unlink"
 ---
 <?php
 /* Physical Media - single page: enable toggle, settings, rename, unit actions.
-   Registered with the exact header Unassigned Devices uses for its own page
-   (Menu + Title + Tag="unlink"; no Type line, no Icon line). Tag="unlink" is
-   what keeps the page unlinked from the tab navigation, so its contents render
-   only on this page and never inline at the bottom of the Main tab. Clicking
-   the plugin on the Plugins page opens it via the launch path in the .plg. */
+   The empty Menu= header is what keeps this page off every tab, Main included:
+   Unraid's menu builder skips pages whose Menu is empty, but the page still
+   resolves by URL, so the icon on the Plugins page (launch path in the .plg)
+   opens it and nothing renders it inline anywhere else. */
 
 $pm_plugin = "physical.media";
 $pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";

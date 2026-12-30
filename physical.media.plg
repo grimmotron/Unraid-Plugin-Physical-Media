@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "physical.media">
 <!ENTITY author    "&lt;b&gt;GRIMMOTRON&lt;/b&gt;">
-<!ENTITY version   "2026.12.30.0004">
+<!ENTITY version   "2026.12.30.0006">
 <!ENTITY launch    "Main/PhysicalMedia">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
@@ -13,9 +13,9 @@
 <CHANGES>
 ###&name;
 ###&version;
-- 2026.12.30.0004 - Rename and Reset name now delete the old unit folder instead of leaving the old name behind in the file explorer; unit folders and volume folders are now owned by nobody, the same owner Unassigned Devices shares show, so the file explorer stops reporting a different owner; every start and cleanup log line now carries the plugin version, and the plugin page shows it too, so the syslog finally tells you which build actually ran; release notes keep the joke spaced out where it belongs.
+- 2026.12.30.0006 - Renames and resets now also delete the old unit folder while the drive is mounted, and cleanup now releases the ghost mounts the old bug left behind, so the leftover folders disappear by themselves; unmounting now reads mountpoints line by line, so names with spaces umount for real; and the plugin page leaves the Main tab for good - the Plugins tab icon is the only way in.
 
-What actually changed here: the rename code ran rmdir on a folder that still carried its own hidden marker file, so the old name stuck around like a shit houseguest who never takes the hint - now it gets evicted for real. And because we got sick of guessing which build the server was running, every log line and the plugin page now carry the version number, which is more honesty than the Main tab has ever shown us. The floppy drive, meanwhile, remains the only device in this house that can be wronged by a single write-protect tab and still take it personally.
+So the old name was never really gone, it was just mounted: the rename loop split the folder name into three lonely words, umounted none of them, and let a ghost mount keep the folder alive like a houseguest who refuses to leave the guest room. Now it reads line by line, the ghost gets evicted, and the Main tab stops showing our laundry - Plugins tab only, like a proper speakeasy. The floppy drive, meanwhile, still takes every write-protect tab personally, because someone in this family has to.
 </CHANGES>
 
 <FILE Run="/bin/bash" Method="pre-install">
@@ -38,17 +38,15 @@ SHARE="yes"
 
 <FILE Name="/usr/local/emhttp/plugins/physical.media/PhysicalMedia.page" Mode="0644">
 <INLINE>
-Menu="Main:5"
+Menu=""
 Title="Physical Media"
-Tag="unlink"
 ---
 &lt;?php
 /* Physical Media - single page: enable toggle, settings, rename, unit actions.
-   Registered with the exact header Unassigned Devices uses for its own page
-   (Menu + Title + Tag="unlink"; no Type line, no Icon line). Tag="unlink" is
-   what keeps the page unlinked from the tab navigation, so its contents render
-   only on this page and never inline at the bottom of the Main tab. Clicking
-   the plugin on the Plugins page opens it via the launch path in the .plg. */
+   The empty Menu= header is what keeps this page off every tab, Main included:
+   Unraid's menu builder skips pages whose Menu is empty, but the page still
+   resolves by URL, so the icon on the Plugins page (launch path in the .plg)
+   opens it and nothing renders it inline anywhere else. */
 
 $pm_plugin = "physical.media";
 $pm_dir = "/usr/local/emhttp/plugins/{$pm_plugin}";
@@ -190,7 +188,7 @@ Share units over SMB:
 &lt;/table&gt;
 &lt;? endif ?&gt;
 
-&lt;div style='text-align:right;opacity:.6;font-size:11px;margin-top:8px'&gt;physical.media 2026.12.30.0004&lt;/div&gt;
+&lt;div style='text-align:right;opacity:.6;font-size:11px;margin-top:8px'&gt;physical.media 2026.12.30.0006&lt;/div&gt;
 
 &lt;? endif ?&gt;
 
@@ -308,14 +306,28 @@ NEW="$3"
 rename_unit() {
 	dev="$1"
 	old_mp="$2"
-	# Move any current mounts to the new mount point.
+	# Move any current mounts to the new mount point. Names may contain
+	# spaces, so read the mountpoints line by line and unmount deepest
+	# first - a bare for/$( ) split "TR00 BACON king" into three lonely
+	# words, umounted none of them, and let the ghost mount keep the old
+	# folder alive on every second rename.
 	mounted=""; subdirs=""
-	for m in $(unit_mounts "$old_mp"); do
+	while IFS= read -r m; do
+		[ -n "$m" ] || continue
 		mounted="yes"
 		rel=${m#"$old_mp"}
 		subdirs="$subdirs $rel"
 		umount "$m" 2&gt;/dev/null || umount -l "$m" 2&gt;/dev/null
-	done
+	done &lt; &lt;(unit_mounts "$old_mp" | sort -r)
+	# A busy disc can linger for a moment; one lazy retry before the old
+	# folder is deleted, so the live-mount veto cannot strand it.
+	if [ -n "$mounted" ] &amp;&amp; [ -n "$(unit_mounts "$old_mp")" ]; then
+		sleep 1
+		while IFS= read -r m; do
+			[ -n "$m" ] || continue
+			umount -l "$m" 2&gt;/dev/null
+		done &lt; &lt;(unit_mounts "$old_mp")
+	fi
 	remove_share "$old_mp"
 	# Remove the folder too: placeholder files make a plain rmdir fail, which
 	# is what left the old share folders (and their shares) behind forever.
@@ -401,7 +413,7 @@ MNT_ROOT="/mnt/disks"
 LOG_TAG="physical-media"
 # Stamped by build.ps1 at build time, so every log line and the plugin page
 # prove which build the server is actually running.
-PM_VERSION="2026.12.30.0004"
+PM_VERSION="2026.12.30.0006"
 PLACEHOLDER_NONE="[EMPTY - INSERT MEDIA]"
 PLACEHOLDER_EMPTY="[EMPTY MEDIA]"
 
@@ -530,9 +542,9 @@ list_pm_devs() {
 	ls /sys/block 2&gt;/dev/null | grep -E '^(sr|fd)[0-9]+$' | sort
 }
 
-# Current mountpoints in /proc/mounts for a device.
+# Current mountpoints in /proc/mounts for a device, as real (unescaped) paths.
 device_mounts() {
-	awk -v d="/dev/$1" '$1 == d {print $2}' /proc/mounts
+	awk -v d="/dev/$1" '$1 == d {p=$2; gsub(/\\040/, " ", p); print p}' /proc/mounts
 }
 
 # Mountpoints under a unit's root directory (our whole-device mounts).
@@ -608,9 +620,11 @@ remove_share() {
 # only when ALL of the following hold. Every check is independent, so a single
 # broken assumption can never delete a disk that is still in use:
 #   1. It is not the current mount point of a Physical Media unit.
-#   2. Nothing is mounted under it right now, by ANY device (exact match and
-#      prefix match against /proc/mounts, spaces unescaped). A live mount
-#      means the folder is in use - stale or not, it stays.
+#   2. Nothing foreign is mounted under it right now. A live mount by an
+#      Unassigned Devices disk or any device that is not one of ours (sr/fd)
+#      means the folder is in use - stale or not, it stays. A mount of our
+#      own device whose current root lives elsewhere is a ghost left by the
+#      old rename bug: it does NOT veto, the reclaim step below releases it.
 #   3. No Unassigned Devices share config points at it.
 #   4. No Unassigned Devices config file mentions it.
 #   5. It is provably ours: a .physical-media marker, one of our placeholder
@@ -649,9 +663,12 @@ cleanup_stale_shares() {
 		for cur in $(list_pm_devs); do
 			[ "$d" = "$(mount_point "$cur")" ] &amp;&amp; continue 2
 		done
-		# 2) Hard veto: any live mount at or under this folder, any device.
-		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} p == m || index(p, m "/") == 1 {found=1; exit} END{exit !found}' /proc/mounts 2&gt;/dev/null; then
-			plog "cleanup: kept '$d' (live mount under it)."
+		# 2) Hard veto: a live mount at or under this folder by a device that is
+		# not ours (Unassigned Devices disks, manual mounts). Mounts of our own
+		# sr/fd devices whose current root is elsewhere are ghosts and must not
+		# veto - the reclaim step below releases them.
+		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} (p == m || index(p, m "/") == 1) &amp;&amp; $1 !~ /^\/dev\/(sr|fd)/ {found=1; exit} END{exit !found}' /proc/mounts 2&gt;/dev/null; then
+			plog "cleanup: kept '$d' (live mount under it by a foreign device)."
 			continue
 		fi
 		# 3) An Unassigned Devices share config references it.
@@ -684,20 +701,25 @@ cleanup_stale_shares() {
 		done &lt; &lt;(unit_mounts "$d")
 		smb_rm "$d"
 		rm -rf "$d" 2&gt;/dev/null
-		plog "Removed stale unit folder '$d' (ours: $ours, nothing mounted under it)."
+		plog "Removed stale unit folder '$d' (ours: $ours, ghost mounts released)."
 	done
 }
 
 unmount_all_dev() {
 	local mp root
 	root=$(mount_point "$1")
-	for mp in $(device_mounts "$1"); do
+	# Read mountpoints line by line and unmount deepest first: unit names may
+	# contain spaces (a bare for/$( ) would split them into pieces and never
+	# umount anything), and a parent mount stays busy while a child is mounted.
+	while IFS= read -r mp; do
+		[ -n "$mp" ] || continue
 		umount "$mp" 2&gt;/dev/null || umount -l "$mp" 2&gt;/dev/null
-	done
+	done &lt; &lt;(device_mounts "$1" | sort -r)
 	# Everything under the unit root (volume folders, partition mounts).
-	for mp in $(unit_mounts "$root"); do
+	while IFS= read -r mp; do
+		[ -n "$mp" ] || continue
 		umount "$mp" 2&gt;/dev/null || umount -l "$mp" 2&gt;/dev/null
-	done
+	done &lt; &lt;(unit_mounts "$root" | sort -r)
 	# Drop volume folders left empty by an unmount or ejected disc.
 	[ -d "$root" ] &amp;&amp; find "$root" -mindepth 1 -maxdepth 1 -type d -empty -delete 2&gt;/dev/null
 }

@@ -140,9 +140,9 @@ list_pm_devs() {
 	ls /sys/block 2>/dev/null | grep -E '^(sr|fd)[0-9]+$' | sort
 }
 
-# Current mountpoints in /proc/mounts for a device.
+# Current mountpoints in /proc/mounts for a device, as real (unescaped) paths.
 device_mounts() {
-	awk -v d="/dev/$1" '$1 == d {print $2}' /proc/mounts
+	awk -v d="/dev/$1" '$1 == d {p=$2; gsub(/\\040/, " ", p); print p}' /proc/mounts
 }
 
 # Mountpoints under a unit's root directory (our whole-device mounts).
@@ -218,9 +218,11 @@ remove_share() {
 # only when ALL of the following hold. Every check is independent, so a single
 # broken assumption can never delete a disk that is still in use:
 #   1. It is not the current mount point of a Physical Media unit.
-#   2. Nothing is mounted under it right now, by ANY device (exact match and
-#      prefix match against /proc/mounts, spaces unescaped). A live mount
-#      means the folder is in use - stale or not, it stays.
+#   2. Nothing foreign is mounted under it right now. A live mount by an
+#      Unassigned Devices disk or any device that is not one of ours (sr/fd)
+#      means the folder is in use - stale or not, it stays. A mount of our
+#      own device whose current root lives elsewhere is a ghost left by the
+#      old rename bug: it does NOT veto, the reclaim step below releases it.
 #   3. No Unassigned Devices share config points at it.
 #   4. No Unassigned Devices config file mentions it.
 #   5. It is provably ours: a .physical-media marker, one of our placeholder
@@ -259,9 +261,12 @@ cleanup_stale_shares() {
 		for cur in $(list_pm_devs); do
 			[ "$d" = "$(mount_point "$cur")" ] && continue 2
 		done
-		# 2) Hard veto: any live mount at or under this folder, any device.
-		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} p == m || index(p, m "/") == 1 {found=1; exit} END{exit !found}' /proc/mounts 2>/dev/null; then
-			plog "cleanup: kept '$d' (live mount under it)."
+		# 2) Hard veto: a live mount at or under this folder by a device that is
+		# not ours (Unassigned Devices disks, manual mounts). Mounts of our own
+		# sr/fd devices whose current root is elsewhere are ghosts and must not
+		# veto - the reclaim step below releases them.
+		if awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} (p == m || index(p, m "/") == 1) && $1 !~ /^\/dev\/(sr|fd)/ {found=1; exit} END{exit !found}' /proc/mounts 2>/dev/null; then
+			plog "cleanup: kept '$d' (live mount under it by a foreign device)."
 			continue
 		fi
 		# 3) An Unassigned Devices share config references it.
@@ -294,20 +299,25 @@ cleanup_stale_shares() {
 		done < <(unit_mounts "$d")
 		smb_rm "$d"
 		rm -rf "$d" 2>/dev/null
-		plog "Removed stale unit folder '$d' (ours: $ours, nothing mounted under it)."
+		plog "Removed stale unit folder '$d' (ours: $ours, ghost mounts released)."
 	done
 }
 
 unmount_all_dev() {
 	local mp root
 	root=$(mount_point "$1")
-	for mp in $(device_mounts "$1"); do
+	# Read mountpoints line by line and unmount deepest first: unit names may
+	# contain spaces (a bare for/$( ) would split them into pieces and never
+	# umount anything), and a parent mount stays busy while a child is mounted.
+	while IFS= read -r mp; do
+		[ -n "$mp" ] || continue
 		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null
-	done
+	done < <(device_mounts "$1" | sort -r)
 	# Everything under the unit root (volume folders, partition mounts).
-	for mp in $(unit_mounts "$root"); do
+	while IFS= read -r mp; do
+		[ -n "$mp" ] || continue
 		umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null
-	done
+	done < <(unit_mounts "$root" | sort -r)
 	# Drop volume folders left empty by an unmount or ejected disc.
 	[ -d "$root" ] && find "$root" -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null
 }

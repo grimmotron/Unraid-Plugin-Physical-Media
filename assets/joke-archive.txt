@@ -20,3 +20,7 @@ What actually changed here: the rename code ran rmdir on a folder that still car
 
 So the old name was never really gone, it was just mounted: the rename loop split the folder name into three lonely words, umounted none of them, and let a ghost mount keep the folder alive like a houseguest who refuses to leave the guest room. Now it reads line by line, the ghost gets evicted, and the Main tab stops showing our laundry - Plugins tab only, like a proper speakeasy. The floppy drive, meanwhile, still takes every write-protect tab personally, because someone in this family has to.
 
+2026.12.30.0007
+
+Turns out the four folder names were haunted: ghosts of old renames kept their mounts alive like tenants who never got the memo, and the file explorer could not evict them because the disc keeps answering with memory errors out of sheer spite. Now a name is only letters, numbers, dots, underscores and dashes, every space is a dash, and every ghost gets umounted and exorcised at the next cleanup. The Main tab, meanwhile, has finally learned to stay out of the laundry room - a rare peace treaty on this server.
+

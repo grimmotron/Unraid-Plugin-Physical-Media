@@ -1,0 +1,8 @@
+<Plugin>
+  <Name>Physical Media</Name>
+  <PluginURL>https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main/physical.media.plg</PluginURL>
+  <Support>https://github.com/grimmotron/Unraid-Plugin-Physical-Media/issues</Support>
+  <Project>https://github.com/grimmotron/Unraid-Plugin-Physical-Media</Project>
+  <Overview>Detects optical drives (CD/DVD/Blu-ray) and floppy drives, lets you mount, unmount and eject them from the Unraid web UI, and shares the inserted disc over SMB. Supports custom unit names, automatic cleanup of stale mounts and shares, and works alongside Unassigned Devices.</Overview>
+  <Category>Tools:Utilities</Category>
+</Plugin>

@@ -150,4 +150,6 @@ Share units over SMB:
 </table>
 <? endif ?>
 
+<div style='text-align:right;opacity:.6;font-size:11px;margin-top:8px'>physical.media __PM_VERSION__</div>
+
 <? endif ?>

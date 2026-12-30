@@ -9,6 +9,9 @@ DEV_DIR="${CFG_DIR}/devices"
 STATE_DIR="/var/state/${PLG_NAME}"
 MNT_ROOT="/mnt/disks"
 LOG_TAG="physical-media"
+# Stamped by build.ps1 at build time, so every log line and the plugin page
+# prove which build the server is actually running.
+PM_VERSION="__PM_VERSION__"
 PLACEHOLDER_NONE="[EMPTY - INSERT MEDIA]"
 PLACEHOLDER_EMPTY="[EMPTY MEDIA]"
 
@@ -189,6 +192,9 @@ ensure_share() {
 	# Hidden marker proving this folder is ours, so cleanup_stale_shares can
 	# reclaim it without ever guessing about Unassigned Devices' folders.
 	touch "$mp/.physical-media" 2>/dev/null
+	# Own the unit root as nobody:nogroup (65534), the same owner Unassigned
+	# Devices shares show in the file explorer, so ours stop standing out.
+	chown 65534:65534 "$mp" 2>/dev/null
 	if ! enabled || [ "$(get_cfg SHARE)" != "yes" ]; then
 		return 0
 	fi
@@ -222,6 +228,7 @@ remove_share() {
 # Every keep-or-remove decision is logged to the syslog (tag physical-media).
 cleanup_stale_shares() {
 	local f d cur ours
+	plog "cleanup: start (physical.media $PM_VERSION)."
 	for f in /etc/samba/unassigned-shares/*.conf; do
 		[ -f "$f" ] || continue
 		d=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1)

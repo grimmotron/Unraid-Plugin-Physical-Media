@@ -38,8 +38,8 @@ Set-Content -Path $counterFile -Value $version -Encoding ascii
 # and jokes are intentionally dropped each time (per user request).
 # Keep these strings free of apostrophes (single-quoted PowerShell).
 # ---------------------------------------------------------------------------
-$releaseNote = 'Unassigned Devices disks are now untouchable by Physical Media: cleanup refuses any folder with a live mount under it, any folder Unassigned Devices still references, or anything not provably ours - and logs every keep-or-remove decision to the syslog (tag physical-media). The plugin page now uses the exact page header Unassigned Devices uses, so nothing renders on the Main tab. Release notes keep only the newest version now, per request.'
-$releaseJoke = 'Four hard drives survived another plugin update without so much as a scratch, because the cleanup script now checks four independent locks before touching anything - a lesson it paid for in unmounts. The floppy, as ever, remains the only storage medium confident that 1.44 MB was a technical limit rather than a personal slight.'
+$releaseNote = 'Rename and Reset name now delete the old unit folder instead of leaving the old name behind in the file explorer; unit folders and volume folders are now owned by nobody, the same owner Unassigned Devices shares show, so the file explorer stops reporting a different owner; every start and cleanup log line now carries the plugin version, and the plugin page shows it too, so the syslog finally tells you which build actually ran; release notes keep the joke spaced out where it belongs.'
+$releaseJoke = 'What actually changed here: the rename code ran rmdir on a folder that still carried its own hidden marker file, so the old name stuck around like a shit houseguest who never takes the hint - now it gets evicted for real. And because we got sick of guessing which build the server was running, every log line and the plugin page now carry the version number, which is more honesty than the Main tab has ever shown us. The floppy drive, meanwhile, remains the only device in this house that can be wronged by a single write-protect tab and still take it personally.'
 
 # Icon: whatever PNG sits in images/ (only the file name goes in the .plg).
 $pngFile = Get-ChildItem -Path (Join-Path $src 'images') -Filter '*.png' | Select-Object -First 1
@@ -67,6 +67,7 @@ $sb = [System.Text.StringBuilder]::new()
 [void]$sb.AppendLine('###&name;')
 [void]$sb.AppendLine('###&version;')
 [void]$sb.AppendLine("- $version - $releaseNote")
+[void]$sb.AppendLine('')
 [void]$sb.AppendLine($releaseJoke)
 [void]$sb.AppendLine('</CHANGES>')
 [void]$sb.AppendLine('')
@@ -89,6 +90,9 @@ Get-ChildItem -Path $src -Recurse -File | Where-Object { $_.Extension -ne '.png'
     $mode = if ($rel -like 'scripts/*' -or $rel -like 'event/*') { '0775' } else { '0644' }
     $content = Get-Content -Raw -Path $_.FullName
     $content = $content -replace "`r`n", "`n"
+    # Stamp the build version into every source file (PM_VERSION in scripts,
+    # page footer) so the running server can prove which build it executes.
+    $content = $content -replace '__PM_VERSION__', $version
     [void]$sb.AppendLine("<FILE Name=`"$dest`" Mode=`"$mode`">")
     [void]$sb.AppendLine('<INLINE>')
     [void]$sb.AppendLine((XmlEscape $content))

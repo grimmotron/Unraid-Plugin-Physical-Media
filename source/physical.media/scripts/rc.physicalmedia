@@ -63,7 +63,7 @@ do_start() {
 			ensure_share "$dev" "$mp"
 		fi
 	done
-	plog "Plugin started."
+	plog "Plugin started. (physical.media $PM_VERSION)"
 }
 
 do_stop() {
@@ -73,7 +73,7 @@ do_stop() {
 		unmount_all_dev "$dev"
 		remove_share "$mp"
 	done
-	plog "Plugin stopped."
+	plog "Plugin stopped. (physical.media $PM_VERSION)"
 }
 
 # Keep the Plugins-page icon in place on every start, even when disabled.

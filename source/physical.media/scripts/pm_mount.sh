@@ -45,6 +45,7 @@ if [ -n "$(echo "$PARTS" | tr -d '[:space:]')" ]; then
 		plabel=$(lsblk -nlo LABEL "/dev/$part" 2>/dev/null | head -n 1)
 		sub=$(safe_name "${plabel:-Partition $((COUNT + 1))}")
 		mkdir -p "$MP/$sub"
+		chown 65534:65534 "$MP/$sub" 2>/dev/null
 		case "$pfs" in
 			iso9660|udf) opts="-o ro" ;;
 			*) opts="" ;;
@@ -89,6 +90,7 @@ VOL=$(safe_name "$VOL")
 [ -n "$VOL" ] || VOL="DISC"
 VP="$MP/$VOL"
 mkdir -p "$VP"
+chown 65534:65534 "$VP" 2>/dev/null
 
 case "$FS" in
 	iso9660|udf|udf_filesystem) OPTS="-o ro" ; RW="0" ;;

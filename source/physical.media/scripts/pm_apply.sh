@@ -28,8 +28,12 @@ rename_unit() {
 	# Remove the folder too: placeholder files make a plain rmdir fail, which
 	# is what left the old share folders (and their shares) behind forever.
 	if [ -d "$old_mp" ] && [ -z "$(unit_mounts "$old_mp")" ]; then
-		rm -f "$old_mp/$PLACEHOLDER_NONE" "$old_mp/$PLACEHOLDER_EMPTY" 2>/dev/null
-		rmdir "$old_mp" 2>/dev/null
+		# rmdir never worked here: the folder always still carries our hidden
+		# marker, so the old name survived every rename. Drop the marker and
+		# the placeholders, then take the folder out for real.
+		rm -f "$old_mp/.physical-media" "$old_mp/$PLACEHOLDER_NONE" "$old_mp/$PLACEHOLDER_EMPTY" 2>/dev/null
+		rm -rf "$old_mp" 2>/dev/null
+		plog "rename: removed old unit folder '$old_mp'."
 	fi
 	if enabled; then
 		if [ -n "$mounted" ]; then

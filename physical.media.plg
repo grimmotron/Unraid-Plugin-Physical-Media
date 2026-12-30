@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "physical.media">
 <!ENTITY author    "&lt;b&gt;GRIMMOTRON&lt;/b&gt;">
-<!ENTITY version   "2026.12.30.0003">
+<!ENTITY version   "2026.12.30.0004">
 <!ENTITY launch    "Main/PhysicalMedia">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/grimmotron/Unraid-Plugin-Physical-Media/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
@@ -13,8 +13,9 @@
 <CHANGES>
 ###&name;
 ###&version;
-- 2026.12.30.0003 - Unassigned Devices disks are now untouchable by Physical Media: cleanup refuses any folder with a live mount under it, any folder Unassigned Devices still references, or anything not provably ours - and logs every keep-or-remove decision to the syslog (tag physical-media). The plugin page now uses the exact page header Unassigned Devices uses, so nothing renders on the Main tab. Release notes keep only the newest version now, per request.
-Four hard drives survived another plugin update without so much as a scratch, because the cleanup script now checks four independent locks before touching anything - a lesson it paid for in unmounts. The floppy, as ever, remains the only storage medium confident that 1.44 MB was a technical limit rather than a personal slight.
+- 2026.12.30.0004 - Rename and Reset name now delete the old unit folder instead of leaving the old name behind in the file explorer; unit folders and volume folders are now owned by nobody, the same owner Unassigned Devices shares show, so the file explorer stops reporting a different owner; every start and cleanup log line now carries the plugin version, and the plugin page shows it too, so the syslog finally tells you which build actually ran; release notes keep the joke spaced out where it belongs.
+
+What actually changed here: the rename code ran rmdir on a folder that still carried its own hidden marker file, so the old name stuck around like a shit houseguest who never takes the hint - now it gets evicted for real. And because we got sick of guessing which build the server was running, every log line and the plugin page now carry the version number, which is more honesty than the Main tab has ever shown us. The floppy drive, meanwhile, remains the only device in this house that can be wronged by a single write-protect tab and still take it personally.
 </CHANGES>
 
 <FILE Run="/bin/bash" Method="pre-install">
@@ -189,6 +190,8 @@ Share units over SMB:
 &lt;/table&gt;
 &lt;? endif ?&gt;
 
+&lt;div style='text-align:right;opacity:.6;font-size:11px;margin-top:8px'&gt;physical.media 2026.12.30.0004&lt;/div&gt;
+
 &lt;? endif ?&gt;
 
 </INLINE>
@@ -317,8 +320,12 @@ rename_unit() {
 	# Remove the folder too: placeholder files make a plain rmdir fail, which
 	# is what left the old share folders (and their shares) behind forever.
 	if [ -d "$old_mp" ] &amp;&amp; [ -z "$(unit_mounts "$old_mp")" ]; then
-		rm -f "$old_mp/$PLACEHOLDER_NONE" "$old_mp/$PLACEHOLDER_EMPTY" 2&gt;/dev/null
-		rmdir "$old_mp" 2&gt;/dev/null
+		# rmdir never worked here: the folder always still carries our hidden
+		# marker, so the old name survived every rename. Drop the marker and
+		# the placeholders, then take the folder out for real.
+		rm -f "$old_mp/.physical-media" "$old_mp/$PLACEHOLDER_NONE" "$old_mp/$PLACEHOLDER_EMPTY" 2&gt;/dev/null
+		rm -rf "$old_mp" 2&gt;/dev/null
+		plog "rename: removed old unit folder '$old_mp'."
 	fi
 	if enabled; then
 		if [ -n "$mounted" ]; then
@@ -392,6 +399,9 @@ DEV_DIR="${CFG_DIR}/devices"
 STATE_DIR="/var/state/${PLG_NAME}"
 MNT_ROOT="/mnt/disks"
 LOG_TAG="physical-media"
+# Stamped by build.ps1 at build time, so every log line and the plugin page
+# prove which build the server is actually running.
+PM_VERSION="2026.12.30.0004"
 PLACEHOLDER_NONE="[EMPTY - INSERT MEDIA]"
 PLACEHOLDER_EMPTY="[EMPTY MEDIA]"
 
@@ -572,6 +582,9 @@ ensure_share() {
 	# Hidden marker proving this folder is ours, so cleanup_stale_shares can
 	# reclaim it without ever guessing about Unassigned Devices' folders.
 	touch "$mp/.physical-media" 2&gt;/dev/null
+	# Own the unit root as nobody:nogroup (65534), the same owner Unassigned
+	# Devices shares show in the file explorer, so ours stop standing out.
+	chown 65534:65534 "$mp" 2&gt;/dev/null
 	if ! enabled || [ "$(get_cfg SHARE)" != "yes" ]; then
 		return 0
 	fi
@@ -605,6 +618,7 @@ remove_share() {
 # Every keep-or-remove decision is logged to the syslog (tag physical-media).
 cleanup_stale_shares() {
 	local f d cur ours
+	plog "cleanup: start (physical.media $PM_VERSION)."
 	for f in /etc/samba/unassigned-shares/*.conf; do
 		[ -f "$f" ] || continue
 		d=$(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1)
@@ -832,6 +846,7 @@ if [ -n "$(echo "$PARTS" | tr -d '[:space:]')" ]; then
 		plabel=$(lsblk -nlo LABEL "/dev/$part" 2&gt;/dev/null | head -n 1)
 		sub=$(safe_name "${plabel:-Partition $((COUNT + 1))}")
 		mkdir -p "$MP/$sub"
+		chown 65534:65534 "$MP/$sub" 2&gt;/dev/null
 		case "$pfs" in
 			iso9660|udf) opts="-o ro" ;;
 			*) opts="" ;;
@@ -876,6 +891,7 @@ VOL=$(safe_name "$VOL")
 [ -n "$VOL" ] || VOL="DISC"
 VP="$MP/$VOL"
 mkdir -p "$VP"
+chown 65534:65534 "$VP" 2&gt;/dev/null
 
 case "$FS" in
 	iso9660|udf|udf_filesystem) OPTS="-o ro" ; RW="0" ;;
@@ -1035,7 +1051,7 @@ do_start() {
 			ensure_share "$dev" "$mp"
 		fi
 	done
-	plog "Plugin started."
+	plog "Plugin started. (physical.media $PM_VERSION)"
 }
 
 do_stop() {
@@ -1045,7 +1061,7 @@ do_stop() {
 		unmount_all_dev "$dev"
 		remove_share "$mp"
 	done
-	plog "Plugin stopped."
+	plog "Plugin stopped. (physical.media $PM_VERSION)"
 }
 
 # Keep the Plugins-page icon in place on every start, even when disabled.

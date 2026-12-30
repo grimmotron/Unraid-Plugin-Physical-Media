@@ -94,6 +94,7 @@ custom_name() {
 	if [ -f "$f" ]; then
 		n=$(sed -n 's/^NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$f" | head -n 1)
 		n=$(echo "$n" | sed 's/[[:space:]]*$//')
+		n=$(name_clean "$n")
 	fi
 	echo "$n"
 }
@@ -117,9 +118,17 @@ unit_name() {
 	fi
 }
 
+# Sanitise a name the same way vendor/model strings are sanitised in
+# default_name(): drop everything outside A-Za-z0-9._-, turn every space into
+# a dash, collapse runs of dashes and trim them from the ends, so mount paths,
+# volume folders and share names never contain spaces.
+name_clean() {
+	echo "$1" | tr -dc 'A-Za-z0-9._ -' | tr ' ' '-' | sed 's/-\{2,\}/-/g;s/^-//;s/-$//'
+}
+
 safe_name() {
 	local n
-	n=$(echo "$1" | tr -dc 'A-Za-z0-9._ -' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+	n=$(name_clean "$1")
 	[ -n "$n" ] || n="$1"
 	echo "$n"
 }
@@ -226,7 +235,8 @@ remove_share() {
 #   3. No Unassigned Devices share config points at it.
 #   4. No Unassigned Devices config file mentions it.
 #   5. It is provably ours: a .physical-media marker, one of our placeholder
-#      files, or a unit-name pattern (Optical-Drive_* / Floppy-Drive_*).
+#      files, a unit-name pattern (Optical-Drive_* / Floppy-Drive_*), or a
+#      live mount by one of our own devices (a ghost left by an old rename).
 # Every keep-or-remove decision is logged to the syslog (tag physical-media).
 cleanup_stale_shares() {
 	local f d cur ours
@@ -289,6 +299,11 @@ cleanup_stale_shares() {
 		case "${d##*/}" in
 			Optical-Drive_*|Floppy-Drive_*) [ -z "$ours" ] && ours="unit-name pattern" ;;
 		esac
+		# Custom-named ghosts carry no marker and no placeholder, but a live
+		# mount by one of our own devices proves the folder is ours.
+		if [ -z "$ours" ] && awk -v m="$d" '{p=$2; gsub(/\\040/, " ", p)} (p == m || index(p, m "/") == 1) && $1 ~ /^\/dev\/(sr|fd)/ {found=1; exit} END{exit !found}' /proc/mounts 2>/dev/null; then
+			ours="live mount by one of our devices"
+		fi
 		if [ -z "$ours" ]; then
 			plog "cleanup: kept '$d' (not ours)."
 			continue

@@ -16,3 +16,7 @@ Four hard drives survived another plugin update without so much as a scratch, be
 
 What actually changed here: the rename code ran rmdir on a folder that still carried its own hidden marker file, so the old name stuck around like a shit houseguest who never takes the hint - now it gets evicted for real. And because we got sick of guessing which build the server was running, every log line and the plugin page now carry the version number, which is more honesty than the Main tab has ever shown us. The floppy drive, meanwhile, remains the only device in this house that can be wronged by a single write-protect tab and still take it personally.
 
+2026.12.30.0006
+
+So the old name was never really gone, it was just mounted: the rename loop split the folder name into three lonely words, umounted none of them, and let a ghost mount keep the folder alive like a houseguest who refuses to leave the guest room. Now it reads line by line, the ghost gets evicted, and the Main tab stops showing our laundry - Plugins tab only, like a proper speakeasy. The floppy drive, meanwhile, still takes every write-protect tab personally, because someone in this family has to.
+

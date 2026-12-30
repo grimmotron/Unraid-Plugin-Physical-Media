@@ -90,7 +90,7 @@ case "$ACTION" in
 		;;
 	rename)
 		is_pm_dev "$DEV" || exit 1
-		san=$(echo "$NEW" | tr -dc 'A-Za-z0-9._ -' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+		san=$(name_clean "$NEW")
 		# Capture the OLD mount point before the custom name changes, so the
 		# old SMB share is the one that actually gets removed.
 		old_mp=$(mount_point "$DEV")
